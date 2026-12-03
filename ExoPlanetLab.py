@@ -306,8 +306,9 @@ if PEEL_SOLVER == 'nessai':
 #                 The true_params_all are the injected ground truth.
 #
 #   'gaia_dr4'  — real Gaia DR4 epoch astrometry (gaia_dr4_epoch.py) for
-#                 SOURCE_ID, read from a DR4 epoch-astrometry file (DR4_FILE,
-#                 required) in the format of the DR4 pre-release export.
+#                 SOURCE_ID. Downloaded from the Gaia Archive and cached
+#                 (gaia_dr4_epoch.fetch_epoch_astrometry) unless DR4_FILE
+#                 names a local file (Archive or pre-release layout).
 #
 #   'gaia_dr4_prerelease' — the same, from the DR4 pre-release export
 #                 (DR4_PRERELEASE_FILE; default: the file shipped under
@@ -336,12 +337,18 @@ SOURCE_ID   = int(os.environ.get('EXOPLANETLAB_SOURCE_ID', 4318465066420528000))
 # (EXOPLANETLAB_DR4_PRERELEASE_FILE env var, else the file shipped under
 # data-release-4-tutorials/extracted_files/).
 DR4_PRERELEASE_FILE = os.environ.get('EXOPLANETLAB_DR4_PRERELEASE_FILE')
-# Gaia DR4 epoch-astrometry file for SOURCE_MODE='gaia_dr4' (required there),
-# in the format of the DR4 pre-release export read by gaia_dr4_epoch.py.
+# Gaia DR4 epoch-astrometry file for SOURCE_MODE='gaia_dr4'. None = download
+# it from the Gaia Archive (or reuse the cached copy).
 DR4_FILE = os.environ.get('EXOPLANETLAB_DR4_FILE')
 if SOURCE_MODE == 'gaia_dr4' and not DR4_FILE:
-    sys.exit("\nWARNING: SOURCE_MODE='gaia_dr4' needs the DR4 epoch-astrometry file: "
-             "set EXOPLANETLAB_DR4_FILE (or dr4_file in a configuration file).\n")
+    # No file given: download it from the Gaia Archive, or use the cached copy
+    # (EXOPLANETLAB_DR4_CACHE, default ~/.cache/exoplanetlab/dr4).
+    print(f"Fetching the Gaia DR4 epoch astrometry of source_id = {SOURCE_ID} "
+          f"(cache: {gaia_dr4_epoch.default_cache_dir()}) …")
+    try:
+        DR4_FILE = gaia_dr4_epoch.fetch_epoch_astrometry(SOURCE_ID)
+    except RuntimeError as _exc:
+        sys.exit(f"\nWARNING: {_exc}\n")
 
 # Injection-recovery (DR4 modes only, no RV): keep the
 # real observing geometry of SOURCE_ID -- epoch times, scan angles, per-epoch
@@ -608,10 +615,10 @@ if ASTRO_NOISE == 'student':
 # Hipparcos intermediate data, jointly with the DR4 epochs (hipparcos.py
 # has the model and the full warning). OPT-IN: off by default.
 #   EXOPLANETLAB_HIPPARCOS=1       use the 2007 IAD of this star
-#   EXOPLANETLAB_HIP_ID            HIP number (default: the DR3 cross-match,
+#   EXOPLANETLAB_HIP_ID            HIP number (default: the Gaia cross-match,
 #                                  which misses some high-pm stars)
 #   EXOPLANETLAB_HIP_RV            radial velocity [km/s] for the perspective
-#                                  acceleration (default: DR3 radial_velocity)
+#                                  acceleration (default: Gaia radial_velocity)
 #   EXOPLANETLAB_HIP_IAD_ZIP       default HIPdata/ResRec_JavaTool_2014.zip
 #   EXOPLANETLAB_HIP_ACCEL=1       add a constant acceleration of the single-star
 #                                  motion (2 terms, both missions, zero at J2017.5
@@ -1601,10 +1608,10 @@ if HIPPARCOS:
         try:
             _xm = hipparcos.gaia_crossmatch(SOURCE_ID)
         except Exception as _ex:
-            print(f"  WARNING: Gaia DR3 cross-match query failed ({_ex!r})")
+            print(f"  WARNING: Gaia cross-match query failed ({_ex!r})")
     _hip_id = int(_hip_id_env) if _hip_id_env else _xm[0]
     if _hip_id is None:
-        sys.exit(f"\nWARNING: no Hipparcos cross-match for source {SOURCE_ID} in Gaia DR3; "
+        sys.exit(f"\nWARNING: no Hipparcos cross-match for source {SOURCE_ID} in the Gaia archive; "
                  f"set EXOPLANETLAB_HIP_ID.\n")
     _hdr_h, _c_h, _notes_h = hipparcos.load_iad(
         _hip_id, os.environ.get('EXOPLANETLAB_HIP_IAD_ZIP', hipparcos.DEFAULT_ZIP))
@@ -1639,7 +1646,7 @@ if HIPPARCOS:
         else:
             _rv_h = float(_hip_rv_env) if _hip_rv_env else _xm[1]
         if _rv_h is None:
-            print("  WARNING: no radial velocity (EXOPLANETLAB_HIP_RV, DR3): perspective "
+            print("  WARNING: no radial velocity (EXOPLANETLAB_HIP_RV, Gaia): perspective "
                   "acceleration neglected (rv = 0).")
             _rv_h = 0.0
         _dx0, _dy0, _pm_h, _persp_h = hipparcos.reference_offset(

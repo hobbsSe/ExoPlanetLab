@@ -33,9 +33,9 @@ manual_targets()
     Used as the default simulation ground truth (SOURCE_MODE = 'simulated').
 
 query_gaia_source(source_id)
-    Query Gaia DR3 for a star's astrometric parameters and NSS orbital solution.
-    Returns (star_table, orbit_table). Not used by ExoPlanetLab.py (DR3 has
-    no epoch astrometry, so there is no DR3 source mode).
+    Query the Gaia archive (const.GAIA_RELEASE, default DR4) for a star's
+    astrometric parameters and NSS orbital solution. Returns (star_table,
+    orbit_table). Not used by ExoPlanetLab.py.
 
 Thiele-Innes parameterisation
 ------------------------------
@@ -99,14 +99,16 @@ def manual_targets():
     return np.array([planet1, planet2])
 
 
-def query_gaia_source(source_id):
-    """Query Gaia DR3 for a star's astrometric solution and NSS orbital parameters.
+def query_gaia_source(source_id, release=None):
+    """Query Gaia for a star's astrometric solution and NSS orbital parameters.
 
     Requires an active internet connection and astroquery.
 
     Parameters
     ----------
-    source_id : int  Gaia DR3 source identifier
+    source_id : int  Gaia source identifier (of that release)
+    release   : str  archive schema, e.g. 'gaiadr4' or 'gaiadr3'
+                     (default const.GAIA_RELEASE)
 
     Returns
     -------
@@ -115,6 +117,8 @@ def query_gaia_source(source_id):
             or None if no NSS solution exists for this source.
     """
     from astroquery.gaia import Gaia
+    import const
+    rel = release or const.GAIA_RELEASE
 
     star_job = Gaia.launch_job(f"""
         SELECT designation, ra, dec, pmra, pmdec, parallax,
@@ -123,17 +127,17 @@ def query_gaia_source(source_id):
                dec_parallax_corr, dec_pmra_corr, dec_pmdec_corr,
                parallax_pmra_corr, parallax_pmdec_corr, pmra_pmdec_corr,
                phot_g_mean_mag
-        FROM gaiadr3.gaia_source
+        FROM {rel}.gaia_source
         WHERE source_id = {source_id}
     """)
     star = star_job.get_results()
 
     orbit_job = Gaia.launch_job(f"""
-        SELECT period, eccentricity, t_periastron,
+        SELECT solution_type, period, eccentricity, t_periastron,
                a_thiele_innes, b_thiele_innes,
                f_thiele_innes, g_thiele_innes,
                inclination, arg_periastron
-        FROM gaiadr3.nss_two_body_orbit
+        FROM {rel}.nss_two_body_orbit
         WHERE source_id = {source_id}
     """)
     orbit = orbit_job.get_results()
@@ -148,7 +152,7 @@ def orbit_to_params(orbit, t_ref_offset=0.0):
 
     Parameters
     ----------
-    orbit        : astropy Table from gaiadr3.nss_two_body_orbit
+    orbit        : astropy Table from <release>.nss_two_body_orbit
     t_ref_offset : float — subtract this value from T0 to shift to a local
                    time origin (e.g., set to t0_jd − 2451545.0 to shift from
                    JD to days from J2000.0, or 0 to keep Gaia TCB days).

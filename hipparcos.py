@@ -280,18 +280,43 @@ def orbit_along_scan(c, dra, ddec):
     return dra * c['cpsi'] + ddec * c['spsi']
 
 
-def gaia_crossmatch(source_id):
+def gaia_crossmatch(source_id, release=None):
     """(HIP id or None, radial velocity [km/s] or None, its error) from the Gaia
-    DR3 archive: gaiadr3.hipparcos2_best_neighbour and gaia_source. The
-    cross-match misses some high-proper-motion stars (HD 114762 = HIP 64426);
-    set EXOPLANETLAB_HIP_ID then."""
+    archive, schema `release` (default const.GAIA_RELEASE).
+
+    The radial velocity comes from that release's gaia_source. Only DR3 (and
+    earlier) has a Hipparcos cross-match (hipparcos2_best_neighbour); for DR4
+    the source is first linked to its DR3 counterpart through
+    gaiadr4.dr3_neighbourhood (closest probable match). The cross-match
+    misses some high-proper-motion stars (HD 114762 = HIP 64426); set
+    EXOPLANETLAB_HIP_ID then."""
     from astroquery.gaia import Gaia
-    q = (f"SELECT g.radial_velocity, g.radial_velocity_error, h.original_ext_source_id "
-         f"FROM gaiadr3.gaia_source AS g LEFT OUTER JOIN gaiadr3.hipparcos2_best_neighbour AS h "
-         f"ON h.source_id = g.source_id WHERE g.source_id = {int(source_id)}")
+    import const
+    rel = release or const.GAIA_RELEASE
+    sid = int(source_id)
+    if rel == 'gaiadr3':
+        q = (f"SELECT g.radial_velocity, g.radial_velocity_error, h.original_ext_source_id "
+             f"FROM gaiadr3.gaia_source AS g LEFT OUTER JOIN gaiadr3.hipparcos2_best_neighbour AS h "
+             f"ON h.source_id = g.source_id WHERE g.source_id = {sid}")
+    else:
+        q = (f"SELECT g.radial_velocity, g.radial_velocity_error, h.original_ext_source_id, "
+             f"n.angular_distance, n.probable_match "
+             f"FROM {rel}.gaia_source AS g "
+             f"LEFT OUTER JOIN {rel}.dr3_neighbourhood AS n ON n.source_id = g.source_id "
+             f"LEFT OUTER JOIN gaiadr3.hipparcos2_best_neighbour AS h "
+             f"ON h.source_id = n.dr3_source_id "
+             f"WHERE g.source_id = {sid} ORDER BY n.angular_distance")
     r = Gaia.launch_job(q).get_results()
     if len(r) == 0:
         return None, None, None
-    val = lambda k: (None if np.ma.is_masked(r[k][0]) else float(r[k][0]))
-    hip = val('original_ext_source_id')
-    return (None if hip is None else int(hip)), val('radial_velocity'), val('radial_velocity_error')
+    masked = lambda k, i: np.ma.is_masked(r[k][i])
+    val = lambda k, i=0: (None if masked(k, i) else float(r[k][i]))
+    hip = None
+    for i in range(len(r)):
+        if 'probable_match' in r.colnames and not masked('probable_match', i) \
+                and not bool(r['probable_match'][i]):
+            continue
+        if not masked('original_ext_source_id', i):
+            hip = int(r['original_ext_source_id'][i])
+            break
+    return hip, val('radial_velocity'), val('radial_velocity_error')

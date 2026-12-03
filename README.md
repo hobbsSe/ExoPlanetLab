@@ -1,13 +1,5 @@
 # ExoPlanetLab
 
-> [!CAUTION]
-> **Update in progress (December 2026).** Gaia DR4 is now public. ExoPlanetLab
-> is being updated and tested to work with the DR4 data in the Gaia Archive,
-> including downloading the epoch astrometry directly. A new version will be
-> released as soon as this is completed. The Gaia Archive is very busy after
-> the release, which slows this work down. Version 1.0.0 works with the DR4
-> pre-release epoch astrometry, as described below.
-
 Bayesian orbit fitting of Gaia epoch astrometry, alone or together with radial
 velocities.
 
@@ -17,8 +9,9 @@ the projection of the single-star fit that produced them. One likelihood can
 be sampled with five samplers. It was written for the Gaia DR4 epoch
 astrometry and validated on the DR4 pre-release sources.
 
-**Version 1.0.0**, archived at Zenodo:
-[doi:10.5281/zenodo.24101622](https://doi.org/10.5281/zenodo.24101622).
+**Version 1.1.0**, archived at Zenodo:
+[doi:10.5281/zenodo.24101621](https://doi.org/10.5281/zenodo.24101621) (latest version).
+Version 1.1.0 reads the Gaia DR4 epoch astrometry from the Gaia Archive.
 The paper describing the code is
 [arXiv:2611.13770](https://arxiv.org/abs/2611.13770).
 
@@ -56,7 +49,39 @@ read Gaia data; dynesty, nessai and torch for the nested and flow samplers.
 
 ## Data
 
-The Gaia DR4 pre-release epoch astrometry is not distributed with the code.
+Gaia DR4 epoch astrometry is downloaded from the Gaia Archive when it is
+needed. Give the source and the mode `gaia_dr4`:
+
+    python3 epl.py --source-mode gaia_dr4 --source-id 4318465066420528000 --rv-mode none
+
+The first run of a source downloads its file (about a minute) into a cache,
+by default `~/.cache/exoplanetlab/dr4` (setting `dr4_cache`). Later runs of
+that source need no network. A file obtained in another way is given with
+`dr4_file`. To fill the cache for many sources before a batch (100 per
+request; cached sources are skipped, so an interrupted download can be
+started again):
+
+    python3 Tools/fetch_dr4.py --file ids.txt
+
+Catalogue queries (the Hipparcos cross-match, and `query_gaia_source` in
+`generate_sources.py`) use the DR4 tables; `GAIA_RELEASE` in `const.py`
+selects the release. DR4 has no Hipparcos cross-match, so a DR4 source is
+linked to its DR3 counterpart (`gaiadr4.dr3_neighbourhood`), whose
+cross-match is used. Make catalogue queries as a logged-in Archive user:
+anonymous queries share one job queue, and when it is full the Archive
+refuses them (HTTP 429). Logging in on the web page is not enough; log in in
+the Python session that makes the queries:
+
+```python
+from astroquery.gaia import Gaia
+Gaia.login()        # asks for user name and password; or credentials_file=path
+```
+
+The download of the epoch astrometry works without logging in.
+
+For the pre-release sources the DR4 epoch astrometry equals the pre-release
+data, and the fits are identical in both modes. The pre-release epoch
+astrometry (mode `gaia_dr4_prerelease`) is not distributed with the code.
 Download it from <https://www.cosmos.esa.int/web/gaia/dr4-prerelease> and
 either place the file at
 

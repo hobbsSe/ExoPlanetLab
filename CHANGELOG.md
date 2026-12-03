@@ -2,6 +2,41 @@
 
 Notable changes to ExoPlanetLab.
 
+## 1.1.0 (2026-12-03)
+
+Gaia DR4 epoch astrometry from the Gaia Archive.
+
+### Added
+- Gaia DR4 epoch astrometry from the Gaia Archive: with
+  `source_mode = "gaia_dr4"` and no `dr4_file`, the file of the source is
+  downloaded (DataLink, `EPOCH_ASTROMETRY`, Gaia DR4) and cached
+  (`dr4_cache`, default `~/.cache/exoplanetlab/dr4`); later runs need no
+  network. `gaia_dr4_epoch.fetch_epoch_astrometry`, `read_epoch_votable`
+  (Archive and pre-release layouts), `REQUIRED_COLUMNS`. A failed download
+  is tried three times in all; a file without a needed column is refused.
+- `Tools/fetch_dr4.py` and `gaia_dr4_epoch.fetch_epoch_astrometry_many`:
+  download many sources into the cache, 100 per request (`--chunk`),
+  skipping cached ones; a source that fails does not stop the others.
+- `const.GAIA_RELEASE` (`'gaiadr4'`) selects the Archive schema of the
+  catalogue queries; `'gaiadr3'` gives the queries of 1.0.0.
+- Tests: `tests/test_dr4_fetch.py`, `tests/test_crossmatch.py`
+  (`EXOPLANETLAB_NETWORK_TESTS=1` adds a real download).
+
+### Changed
+- `SOURCE_MODE = 'gaia_dr4'` no longer requires `dr4_file`.
+- `hipparcos.gaia_crossmatch` queries DR4: the radial velocity comes from the
+  DR4 `gaia_source`, and the HIP number from the DR3 Hipparcos cross-match via
+  `gaiadr4.dr3_neighbourhood` (DR4 has no Hipparcos cross-match). This route
+  is not yet verified on a real Hipparcos star; give `hip_id` (and `hip_rv`)
+  to bypass it.
+- `generate_sources.query_gaia_source` queries DR4 by default (argument
+  `release`) and returns the `solution_type` of each orbital solution.
+
+### Checked
+- For all 12 pre-release sources the DR4 epoch astrometry gives exactly the
+  pre-release residuals, errors and projections; a Gaia BH3 fit with the same seed gives identical
+  posterior samples in the modes `gaia_dr4` and `gaia_dr4_prerelease`.
+
 ## 1.0.0 (2026-11-10)
 
 First public release.

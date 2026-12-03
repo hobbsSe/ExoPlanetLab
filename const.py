@@ -37,3 +37,8 @@ JulianDay = 24.0 * 3600.0 # seconds per day
 # ── Eccentricity floor ────────────────────────────────────────────────────────
 # Prevents e = 0 (circular) or e ≥ 1 (hyperbolic) which would break kepler_eq.
 epsilon = 1e-4
+
+# Gaia Archive schema used by every catalogue query (hipparcos.gaia_crossmatch,
+# generate_sources.query_gaia_source). 'gaiadr3' gives the queries of
+# ExoPlanetLab 1.0.0.
+GAIA_RELEASE = 'gaiadr4'

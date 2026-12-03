@@ -170,7 +170,202 @@ def load_prerelease_table(path=None):
             f"Gaia DR4 pre-release epoch-astrometry file not found: {path!r}. "
             "Pass path=... explicitly or set EXOPLANETLAB_DR4_PRERELEASE_FILE."
         )
-    return Table.read(path, format="votable").to_pandas()
+    return read_epoch_votable(path)
+
+
+# ── Gaia DR4 Archive files ───────────────────────────────────────────────────
+# The Archive's DataLink service serves one VOTable per source
+# (EPOCH_ASTROMETRY_Gaia_DR4_<source_id>.xml). Its columns and values are
+# those of the pre-release export, except that the per-source quantities
+# below are PARAMs of the table instead of columns.
+_PER_SOURCE_PARAMS = ('source_id', 'solution_id', 'ra0', 'dec0')
+
+# Columns the residual step reads (gaiasupdate's archive_to_cu9 and
+# compute_al_residuals). A file without one of them cannot be used.
+REQUIRED_COLUMNS = (
+    'source_id', 'ra0', 'dec0', 'transit_id', 'agis_source_excess_noise',
+    'obs_time_tcb', 'obs_time_bary_corr', 'scan_pos_angle',
+    'parallax_factor_al', 'colour_factor_al', 'centroid_pos_al',
+    'centroid_pos_error_al', 'used_by_agis_al', 'g_mag', 'gates',
+)
+
+DR4_RELEASE = 'Gaia DR4'
+DR4_DATA_URL = 'https://gea.esac.esa.int/data-server/data'
+# Waits [s] before the second and third attempt of a failed download (the
+# Archive refuses requests now and then when it is busy).
+_RETRY_WAITS = (10, 30)
+
+
+def read_epoch_votable(path):
+    """Read an epoch-astrometry VOTable into a DataFrame, one row per transit.
+
+    Accepts both layouts: the pre-release export (all sources in one table,
+    source_id / ra0 / dec0 as columns) and a DR4 Archive file (one source,
+    those quantities as PARAMs). PARAMs are turned into constant columns, so
+    the result has the pre-release layout either way.
+    """
+    from astropy.io import votable
+    frames = []
+    for tab in votable.parse(path).iter_tables():
+        df = tab.to_table().to_pandas()
+        params = {p.name: p.value for p in tab.params}
+        for name in _PER_SOURCE_PARAMS:
+            if name not in df.columns and name in params:
+                df.insert(0, name, params[name])
+        frames.append(df)
+    df = frames[0] if len(frames) == 1 else pd.concat(frames, ignore_index=True)
+    _check_columns(df, path)
+    return df
+
+
+def _check_columns(df, path):
+    """Stop with a clear message if a column the residual step needs is missing."""
+    missing = [c for c in REQUIRED_COLUMNS if c not in df.columns]
+    if missing:
+        raise ValueError(
+            f"Epoch-astrometry file {path!r} lacks the column(s) {missing}, "
+            "which the single-star fit needs. The Archive format may have "
+            "changed; see gaia_dr4_epoch.REQUIRED_COLUMNS.")
+
+
+def default_cache_dir():
+    """Cache of downloaded DR4 files: EXOPLANETLAB_DR4_CACHE, else
+    ~/.cache/exoplanetlab/dr4."""
+    return os.environ.get(
+        'EXOPLANETLAB_DR4_CACHE',
+        os.path.join(os.path.expanduser('~'), '.cache', 'exoplanetlab', 'dr4'))
+
+
+def cached_epoch_file(source_id, cache_dir=None):
+    """Path of the cached DR4 file of source_id (it may not exist yet)."""
+    return os.path.join(cache_dir or default_cache_dir(),
+                        f'EPOCH_ASTROMETRY_Gaia_DR4_{int(source_id)}.xml')
+
+
+def _download(params, timeout):
+    """POST a DataLink data request; return the reply (a zip file) as bytes."""
+    import urllib.parse
+    import urllib.request
+    req = urllib.request.Request(
+        DR4_DATA_URL, data=urllib.parse.urlencode(params).encode(),
+        headers={'Content-Type': 'application/x-www-form-urlencoded'})
+    with urllib.request.urlopen(req, timeout=timeout) as reply:
+        return reply.read()
+
+
+def _by_hand(source_id, cache_dir=None):
+    return (f"Get the file by hand from the Gaia Archive (DataLink, "
+            f"EPOCH_ASTROMETRY, {DR4_RELEASE}) and set EXOPLANETLAB_DR4_FILE, "
+            f"or put it at {cached_epoch_file(source_id, cache_dir)}.")
+
+
+def _download_with_retries(params, timeout):
+    import time
+    for wait in _RETRY_WAITS + (None,):
+        try:
+            return _download(params, timeout)
+        except OSError as exc:      # URLError, HTTPError, timeouts
+            if wait is None:
+                raise
+            print(f"  DR4 download failed ({exc}); retrying in {wait} s")
+            time.sleep(wait)
+
+
+def fetch_epoch_astrometry_many(source_ids, cache_dir=None, chunk=100,
+                                timeout=600, verbose=True):
+    """Download the Gaia DR4 epoch astrometry of many sources into the cache.
+
+    Sources already in the cache are skipped. The others are requested
+    `chunk` at a time (one DataLink request each, its ID a comma-separated
+    list). Each file is checked (_check_columns) before it enters the cache.
+    A failure affects only its own source or request; the others go on.
+
+    Returns
+    -------
+    paths  : dict source_id -> path of the cached file
+    failed : dict source_id -> exception, for the sources not fetched
+             (no epoch astrometry in the reply, a refused file, or a
+             failed request)
+    """
+    import io
+    import zipfile
+    ids = list(dict.fromkeys(int(s) for s in source_ids))
+    paths, failed = {}, {}
+    todo = []
+    for sid in ids:
+        p = cached_epoch_file(sid, cache_dir)
+        if os.path.isfile(p):
+            paths[sid] = p
+        else:
+            todo.append(sid)
+    if verbose and ids:
+        print(f"  DR4 epoch astrometry: {len(paths)} of {len(ids)} sources in the cache, "
+              f"{len(todo)} to download")
+    for k in range(0, len(todo), int(chunk)):
+        part = todo[k:k + int(chunk)]
+        params = {'ID': ','.join(str(s) for s in part), 'RELEASE': DR4_RELEASE,
+                  'RETRIEVAL_TYPE': 'EPOCH_ASTROMETRY',
+                  'DATA_STRUCTURE': 'DATAMODEL_STANDARD', 'FORMAT': 'votable',
+                  'VALID_DATA': 'false', 'USE_ZIP_ALWAYS': 'true'}
+        try:
+            data = _download_with_retries(params, timeout)
+            with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                members = {n: zf.read(n) for n in zf.namelist() if n.endswith('.xml')}
+        except Exception as exc:
+            for sid in part:
+                failed[sid] = exc
+            if verbose:
+                print(f"  request for {len(part)} sources failed: {exc}")
+            continue
+        for sid in part:
+            name = next((n for n in members
+                         if n.endswith(f'_{sid}.xml') or f'_{sid}.' in n), None)
+            if name is None:
+                failed[sid] = RuntimeError(
+                    f"the Archive reply holds no epoch astrometry for source_id={sid}")
+                continue
+            path = cached_epoch_file(sid, cache_dir)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp = path + '.part'
+            with open(tmp, 'wb') as fh:
+                fh.write(members[name])
+            try:
+                _check_columns(read_epoch_votable(tmp), tmp)
+            except Exception as exc:
+                os.remove(tmp)
+                failed[sid] = exc
+                continue
+            os.replace(tmp, path)
+            paths[sid] = path
+        if verbose:
+            print(f"  downloaded {min(k + len(part), len(todo))} of {len(todo)}")
+    return paths, failed
+
+
+def fetch_epoch_astrometry(source_id, cache_dir=None, timeout=600):
+    """Download the Gaia DR4 epoch astrometry of one source; return its path.
+
+    The file is kept in the cache (default_cache_dir()), so each source is
+    downloaded once and later runs work offline. The request is the one
+    astroquery's Gaia.load_data(ids=[source_id], data_release='Gaia DR4',
+    retrieval_type='EPOCH_ASTROMETRY', data_structure='DATAMODEL_STANDARD')
+    makes; it is sent directly so that the file lands in the cache.
+
+    Raises RuntimeError, with how to get the file by hand, if the download
+    fails or the reply holds no epoch astrometry for this source, and
+    ValueError (naming the column) if the file lacks a needed column.
+    """
+    source_id = int(source_id)
+    paths, failed = fetch_epoch_astrometry_many(
+        [source_id], cache_dir=cache_dir, chunk=1, timeout=timeout, verbose=False)
+    if source_id in paths:
+        return paths[source_id]
+    exc = failed[source_id]
+    if isinstance(exc, ValueError):
+        raise exc
+    raise RuntimeError(
+        f"Download of the DR4 epoch astrometry of source_id={source_id} "
+        f"failed: {exc}. {_by_hand(source_id, cache_dir)}") from exc
 
 
 def list_prerelease_sources(df=None, path=None):
