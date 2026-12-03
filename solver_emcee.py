@@ -245,6 +245,27 @@ def adaptive_stop_check(chain, n_steps, tau_prev, thin=1):
 
 
 
+def clip_inside(x, lo, hi, frac=0.01):
+    """Clip walker start values into the open interval (lo, hi).
+
+    np.clip puts every value beyond a bound exactly on the bound, so with a
+    tight prior (e.g. a small ti_max) all walkers can start at the same value
+    and check_initial_spread stops the run. Here a value at or beyond a bound
+    is moved to a random point within frac of the range inside it, so the
+    walkers keep a spread. Random numbers are drawn only when a value needs
+    moving, so runs that never reach a bound are unchanged.
+    """
+    x = np.array(x, dtype=float)
+    lo, hi = float(lo), float(hi)
+    w = frac * (hi - lo)
+    low, high = x <= lo, x >= hi
+    if low.any():
+        x[low] = lo + w * np.random.uniform(1e-3, 1.0, int(low.sum()))
+    if high.any():
+        x[high] = hi - w * np.random.uniform(1e-3, 1.0, int(high.sum()))
+    return x
+
+
 def check_initial_spread(p0, names=None):
     """Raise if any walker dimension has zero spread in the initial ensemble.
 
@@ -289,7 +310,7 @@ def make_p0(initial_guess, param_lo, param_hi, fit_idx,
     nwalkers = max(2 * ndim + 2, nwalkers)
     p0       = initial_guess + epsilon * np.random.randn(nwalkers, ndim)
     for j, i in enumerate(fit_idx):
-        p0[:, j] = np.clip(p0[:, j], param_lo[i], param_hi[i])
+        p0[:, j] = clip_inside(p0[:, j], param_lo[i], param_hi[i])
     return p0
 
 

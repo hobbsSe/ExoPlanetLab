@@ -36,6 +36,12 @@ import datetime
 import numpy as np
 import matplotlib.pyplot as plt
 import corner
+
+# The labels here are written for matplotlib's own mathtext ($\sigma$, a_0,
+# names with underscores). A user's matplotlibrc with text.usetex = True would
+# send them through LaTeX, which rejects such text, so LaTeX rendering is
+# switched off for the figures of this process.
+plt.rcParams['text.usetex'] = False
 from scipy.stats import norm
 
 import orbit
@@ -99,9 +105,9 @@ def plot_along_scan(t_obs, along_scan_obs, along_scan_true, sigma_total,
         n_plt   = len(true_params_all)
         periods = [true_params_all[i, 0] for i in range(n_plt)]
         p_str   = ', '.join(f'{P:.0f} d' for P in periods)
-        title   = f'Gaia along-scan residuals  —  {n_plt} planet(s): P = {p_str}'
+        title   = f'Gaia along-scan residuals  -  {n_plt} planet(s): P = {p_str}'
     else:
-        title   = 'Gaia along-scan residuals  —  blind fit (no reference orbit)'
+        title   = 'Gaia along-scan residuals  -  blind fit (no reference orbit)'
 
     fig, axes = plt.subplots(2, 1, figsize=(12, 8), sharex=False)
 
@@ -186,7 +192,7 @@ def plot_orbit_sky(t_obs, best_params, true_params, scan_angles, source_id,
 
     ax.set_xlabel(r'$\Delta$ RA (mas)')
     ax.set_ylabel(r'$\Delta$ Dec (mas)')
-    ax.set_title(f'Astrometric orbit  —  source {source_id}', fontsize=10)
+    ax.set_title(f'Astrometric orbit  -  source {source_id}', fontsize=10)
     ax.legend(fontsize=8, loc='upper left', bbox_to_anchor=(1.01, 1), borderaxespad=0)
     ax.set_aspect('equal', adjustable='datalim')
 
@@ -256,7 +262,7 @@ def plot_joint_orbit_sky(best_params_list, true_params_list=None, t_span=None,
     ax.set_ylabel(r'$\Delta$ Dec (mas)')
     title = 'Joint astrometric orbits'
     if source_id:
-        title += f'  —  source {source_id}'
+        title += f'  -  source {source_id}'
     ax.set_title(title, fontsize=10)
     ax.legend(fontsize=8, loc='upper left', bbox_to_anchor=(1.01, 1), borderaxespad=0)
     ax.set_aspect('equal', adjustable='datalim')
@@ -335,12 +341,12 @@ def plot_traces(chain, active_names, active_units, active_scales, active_truths,
         ax.set_ylabel(f'{name} ({unit})' if unit else name, fontsize=8)
         if tau is not None:
             ax.axvline(50*tau[j], color='b', lw=0.8, ls=':',
-                       label=f'50τ = {50*tau[j]:.0f}')
+                       label=rf'50$\tau$ = {50*tau[j]:.0f}')
 
     if axes[0].get_legend_handles_labels()[0]:
         axes[0].legend(fontsize=7)
     axes[-1].set_xlabel('Production step')
-    fig.suptitle('MCMC Traces — each line is one walker', y=1.001)
+    fig.suptitle('MCMC Traces - each line is one walker', y=1.001)
     fig.tight_layout()
     path = os.path.join(outdir, 'mcmc_traces.png')
     fig.savefig(path, dpi=120, bbox_inches='tight')
@@ -480,7 +486,7 @@ def plot_residuals(t_obs, residual, sigma_total, outdir='.', fraction=0.5):
     axes[1].plot(xgauss, norm.pdf(xgauss, mu_r, sigma_r), 'k-', lw=2)
     axes[1].set_xlabel('Residual (mas)')
     axes[1].set_ylabel('Density')
-    axes[1].set_title(f'Residual:  μ = {mu_r:.4f},  σ = {sigma_r:.4f} mas')
+    axes[1].set_title(rf'Residual:  $\mu$ = {mu_r:.4f},  $\sigma$ = {sigma_r:.4f} mas')
 
     fig.tight_layout()
     path = os.path.join(outdir, 'fit_residuals.png')
@@ -1066,7 +1072,7 @@ def plot_rv(t_rv, rv_obs, rv_sigma, rv_inst_idx, instruments,
         axes[0].plot(t_fine, rv_true_fine, 'r--', lw=1.5, label='True model')
 
     axes[0].set_ylabel('Radial velocity (m/s), offset-subtracted')
-    axes[0].set_title(f'Radial velocity — {n_planets} planet(s), {n_inst} instrument(s)')
+    axes[0].set_title(f'Radial velocity - {n_planets} planet(s), {n_inst} instrument(s)')
     axes[0].legend(fontsize=8)
 
     rv_best_obs = _model_at(best_params, t_rv, rv_inst_idx)

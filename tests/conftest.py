@@ -9,4 +9,8 @@
 import os
 import sys
 
+# As in ExoPlanetLab.py: Apple's Accelerate must be single-threaded for the
+# forked worker pools (issue #3); set before numpy is imported.
+os.environ.setdefault('VECLIB_MAXIMUM_THREADS', '1')
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

@@ -2,6 +2,40 @@
 
 Notable changes to ExoPlanetLab.
 
+## 1.1.1 (2026-12-03)
+
+Fixes of the three issues reported on GitHub, and of a new incompatibility.
+
+### Fixed
+- `gaiasupdate` 1.x (released after 1.1.0) changed the internals the residual
+  step uses, so a fresh installation could not read DR4 epoch astrometry.
+  The dependency is now `gaiasupdate>=0.1.2,<1.0`.
+- `sigma_inst` (noise of simulated data) and `ti_max` (bound of the
+  Thiele-Innes prior) are now settings; before, `EXOPLANETLAB_SIGMA_INST` and
+  `EXOPLANETLAB_TI_MAX` were echoed by `epl.py` but had no effect (issue #1).
+  `epl.py` now marks an `EXOPLANETLAB_*` variable of the environment that the
+  code does not read as "NOT A SETTING, ignored" and warns. Walker start
+  values beyond a prior bound are now moved just inside it
+  (`solver_emcee.clip_inside`), so a tight `ti_max` no longer stops the run
+  with "zero spread".
+- Figures no longer fail when a `matplotlibrc` sets `text.usetex`: the plot
+  text uses mathtext instead of Unicode symbols, and LaTeX rendering is
+  switched off for the lab's figures (issue #2).
+- The signal screen could hang with no CPU use on macOS with numpy from pip
+  or uv (issue #3). Such numpy uses Apple's Accelerate, whose threads do not
+  survive `fork`: a worker forked after the main process has used it
+  crashes (reproduced: exit code -11), and `multiprocessing.Pool` then waits
+  for ever. Accelerate is now kept single-threaded
+  (`VECLIB_MAXIMUM_THREADS=1`, set before numpy is loaded). As a safety net,
+  each run tests a forked worker at start-up and uses one process if it
+  fails (`fork_check`), and the screen's pools have a time limit
+  (`pool_timeout`, 600 s) after which the work continues in one process.
+
+### Added
+- Exercises 2 and 6 of the guide give commands (`--set sigma_inst=...`,
+  `--set ti_max=...`); troubleshooting entries for a hang and for LaTeX
+  errors.
+
 ## 1.1.0 (2026-12-03)
 
 Gaia DR4 epoch astrometry from the Gaia Archive.

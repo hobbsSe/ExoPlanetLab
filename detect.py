@@ -157,6 +157,30 @@ def _ensure_fork():
             pass
 
 
+# A pool call that does not return within POOL_TIMEOUT seconds is taken as a
+# hung pool (a forked worker that hangs or dies leaves multiprocessing.Pool
+# waiting for ever): the pool is stopped and the work is done in this process,
+# and so is every later call of the run. EXOPLANETLAB_POOL_TIMEOUT sets it.
+POOL_TIMEOUT = float(os.environ.get('EXOPLANETLAB_POOL_TIMEOUT', 600))
+_POOL_BROKEN = False
+
+
+def _pool_map(pool, fn, tasks):
+    """pool.map(fn, tasks), but serial if the pool is None, broken or hangs."""
+    global _POOL_BROKEN
+    if pool is None or _POOL_BROKEN:
+        return [fn(tk) for tk in tasks]
+    try:
+        return pool.map_async(fn, tasks).get(POOL_TIMEOUT)
+    except _mp.TimeoutError:
+        _POOL_BROKEN = True
+        print(f"WARNING: the worker processes of the signal screen did not answer "
+              f"within {POOL_TIMEOUT:.0f} s; stopping them and continuing in one "
+              f"process. See the user guide, 'Common Problems'.", flush=True)
+        pool.terminate()
+        return [fn(tk) for tk in tasks]
+
+
 def _split_counts(total, n_parts):
     """Split `total` items into `n_parts` chunks as evenly as possible."""
     base, rem = divmod(total, n_parts)
@@ -372,7 +396,7 @@ def _profile_grid(t, y, sigma, periods, cp, sp, e_grid, n_phase, n_pool=1):
     worker processes.  Returns (powers, e_seeds, t0_seeds) arrays aligned
     with `periods`."""
     n_pool = max(1, int(n_pool))
-    if n_pool <= 1 or len(periods) < 2 * n_pool:
+    if n_pool <= 1 or _POOL_BROKEN or len(periods) < 2 * n_pool:
         out = _profile_grid_chunk((t, y, sigma, periods, cp, sp, e_grid, n_phase))
         return out[:, 0], out[:, 1], out[:, 2]
 
@@ -381,7 +405,7 @@ def _profile_grid(t, y, sigma, periods, cp, sp, e_grid, n_phase, n_pool=1):
              for a, b in zip(edges[:-1], edges[1:]) if b > a]
     _ensure_fork()
     with _mp.Pool(min(n_pool, len(tasks)), initializer=limit_blas_threads) as pool:
-        parts = pool.map(_profile_grid_chunk, tasks)
+        parts = _pool_map(pool, _profile_grid_chunk, tasks)
     out = np.concatenate(parts, axis=0)
     return out[:, 0], out[:, 1], out[:, 2]
 
@@ -439,7 +463,7 @@ def _max_power_multi_pool(t, Ys, sigma, periods, cp, sp, e_grid, n_phase, pool=N
     edges = np.cumsum([0] + _split_counts(len(periods), n))
     tasks = [(t, Ys, sigma, periods[a:b], cp, sp, e_grid, n_phase)
              for a, b in zip(edges[:-1], edges[1:]) if b > a]
-    return np.max(np.vstack(pool.map(_max_power_multi_chunk, tasks)), axis=0)
+    return np.max(np.vstack(_pool_map(pool, _max_power_multi_chunk, tasks)), axis=0)
 
 
 def _boot_chunk(args):
@@ -518,7 +542,7 @@ def _bootstrap_fap(t, y, sigma, periods, cp, sp, e_grid, n_phase,
               if fap_threshold is not None else None)
 
     pool = None
-    if n_pool > 1:
+    if n_pool > 1 and not _POOL_BROKEN:
         _ensure_fork()
         pool = _mp.Pool(n_pool, initializer=limit_blas_threads)
     try:
@@ -526,8 +550,7 @@ def _bootstrap_fap(t, y, sigma, periods, cp, sp, e_grid, n_phase,
         for b in range(n_batches):
             idx = range(b * batch, min((b + 1) * batch, n_bootstrap))
             tasks = [(*common, 1, seeds[i]) for i in idx]
-            parts = (pool.map(_boot_chunk, tasks) if pool is not None
-                     else [_boot_chunk(tk) for tk in tasks])
+            parts = _pool_map(pool, _boot_chunk, tasks)
             null_max.extend(float(x) for p in parts for x in p)
             n_done = len(null_max)
             n_exceed = int(np.sum(np.asarray(null_max) >= observed_power))
@@ -561,7 +584,7 @@ def _bootstrap_fap_batched(t, y, sigma, periods, cp, sp, e_grid, n_phase,
     k_stop = (int(np.ceil(fap_threshold * (n_bootstrap + 1))) - 1
               if fap_threshold is not None else None)
     pool = None
-    if n_pool > 1:
+    if n_pool > 1 and not _POOL_BROKEN:
         _ensure_fork()
         pool = _mp.Pool(n_pool, initializer=limit_blas_threads)
     try:

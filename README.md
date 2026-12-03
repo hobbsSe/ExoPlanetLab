@@ -9,9 +9,9 @@ the projection of the single-star fit that produced them. One likelihood can
 be sampled with five samplers. It was written for the Gaia DR4 epoch
 astrometry and validated on the DR4 pre-release sources.
 
-**Version 1.1.0**, archived at Zenodo:
-[doi:10.5281/zenodo.24777862](https://doi.org/10.5281/zenodo.24777862).
-Version 1.1.0 reads the Gaia DR4 epoch astrometry from the Gaia Archive.
+**Version 1.1.1**, archived at Zenodo:
+[doi:10.5281/zenodo.24101621](https://doi.org/10.5281/zenodo.24101621) (latest version).
+Version 1.1 reads the Gaia DR4 epoch astrometry from the Gaia Archive.
 The paper describing the code is
 [arXiv:2611.13770](https://arxiv.org/abs/2611.13770).
 

@@ -74,3 +74,68 @@ def limit_blas_threads(n=1):
                 getattr(lib, fn)(int(n))
                 return True
     return False
+
+
+def _blas_task(conn=None):
+    """One BLAS call, as the real workers make; the result is sent on conn."""
+    import numpy as np
+    a = np.random.default_rng(1).standard_normal((300, 300))
+    out = float((a @ a).sum())
+    if conn is not None:
+        conn.send(out)
+        conn.close()
+    return out
+
+
+def fork_pool_works(timeout=30.0):
+    """True if a 'fork' worker process still works after this process has
+    used BLAS; False if it hangs or dies.
+
+    Every worker pool of the lab uses the 'fork' start method. On some macOS
+    set-ups (reported on an Intel Mac with Python 3.13 and pip-installed numpy)
+    a worker forked after the parent has used BLAS can hang or die, and
+    multiprocessing.Pool then waits for ever with no CPU use. This test does
+    what the real pools do -- BLAS in the parent, then BLAS in a forked
+    process -- with a time limit, and kills the process if it hangs. It uses
+    a bare Process (no pickling, no re-import), so it is safe to run while
+    this module is being imported.
+    """
+    import multiprocessing as mp
+    _blas_task()                        # use BLAS in this process first
+    try:
+        ctx = mp.get_context('fork')
+    except ValueError:                  # no fork on this platform
+        return False
+    recv, send = ctx.Pipe(duplex=False)
+    proc = ctx.Process(target=_blas_task, args=(send,), daemon=True)
+    proc.start()
+    send.close()
+    ok = recv.poll(timeout)
+    if ok:
+        try:
+            recv.recv()
+        except Exception:
+            ok = False
+    proc.join(5.0)
+    if proc.is_alive():
+        proc.kill()
+        proc.join(5.0)
+        ok = False
+    elif proc.exitcode != 0:
+        ok = False
+    return ok
+
+
+# The test runs once, when this module is first imported in the main process,
+# and only when worker pools would be used. EXOPLANETLAB_FORK_CHECK=0 skips it.
+FORK_POOL_OK = True
+if N_POOL > 1 and os.environ.get('EXOPLANETLAB_FORK_CHECK', '1') != '0':
+    import multiprocessing as _mp
+    if _mp.parent_process() is None:
+        FORK_POOL_OK = fork_pool_works()
+        if not FORK_POOL_OK:
+            print(f"WARNING: worker processes started with 'fork' hang or die on this "
+                  f"system, so the run uses one process (N_POOL = 1 instead of {N_POOL}). "
+                  f"It is slower but finishes. See the user guide, 'Common Problems'.",
+                  flush=True)
+            N_POOL = 1

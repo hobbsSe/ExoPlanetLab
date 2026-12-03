@@ -106,3 +106,17 @@ def test_single_orbit_normalisation():
     dens = np.exp([priors.log_prior_orbit(np.array([p, 0.3, 0.0, *ti]), orient_prior='ti', **BOUNDS)
                    for p in P])
     assert np.trapezoid(dens * P, np.log(P)) == pytest.approx(np.log(7305.0), rel=2e-4)
+
+
+def test_clip_inside_keeps_a_spread():
+    """Walker starts beyond a tight bound (e.g. ti_max=8.2, issue #1) must not
+    all sit on the bound; values inside are untouched and draw no random numbers."""
+    import numpy as np
+    import solver_emcee
+    np.random.seed(1)
+    x = solver_emcee.clip_inside(np.full(20, 9.0), -8.2, 8.2)
+    assert np.all(x < 8.2) and np.all(x > 8.2 - 0.01 * 16.4) and np.ptp(x) > 0
+    state = np.random.get_state()[1].copy()
+    y = solver_emcee.clip_inside(np.array([0.0, 1.0, -3.0]), -8.2, 8.2)
+    assert np.array_equal(y, [0.0, 1.0, -3.0])
+    assert np.array_equal(np.random.get_state()[1], state)

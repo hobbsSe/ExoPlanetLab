@@ -192,13 +192,21 @@ def main(argv=None):
           + (f", {len(inherited)} inherited from the environment" if inherited else '') + ':')
     for k in sorted(settings):
         print(f"  {k.lower():28s} = {settings[k]}")
+    unused = sorted(k for k in inherited if k not in known)
     for k in sorted(inherited):
-        print(f"  {k.lower():28s} = {inherited[k]}   (environment)")
+        print(f"  {k.lower():28s} = {inherited[k]}   (environment"
+              + ("; NOT A SETTING, ignored)" if k in unused else ")"))
+    if unused:
+        print(f"WARNING: {len(unused)} EXOPLANETLAB_* variable(s) in the environment "
+              f"are not read by the code and have no effect: "
+              + ', '.join(PREFIX + k for k in unused)
+              + ". Check the spelling (python3 epl.py --list-settings), or unset them.")
     if args.dry_run:
         return 0
 
     env = dict(os.environ)
     env.update({PREFIX + k: v for k, v in settings.items()})
+    env.setdefault('VECLIB_MAXIMUM_THREADS', '1')   # fork-safe Accelerate (ExoPlanetLab.py)
     return subprocess.call([sys.executable, MAIN], cwd=ROOT, env=env)
 
 

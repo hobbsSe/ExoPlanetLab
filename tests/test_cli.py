@@ -26,7 +26,8 @@ def test_known_settings_cover_the_core_ones():
     for name in ('SOURCE_MODE', 'SOURCE_ID', 'SOLVER', 'RV_MODE', 'N_FIT', 'EVIDENCE', 'SEED',
                  'RUN_TAG', 'ASTRO_NOISE', 'INJECT', 'RV_FILE', 'M_STAR_MSUN', 'PARALLAX_MAS',
                  'M_STAR_SIGMA', 'PARALLAX_SIGMA', 'SEED_RANK', 'START_SEARCH',
-                 'PT_STORE_MAX_GB', 'DR4_PRERELEASE_FILE'):
+                 'PT_STORE_MAX_GB', 'DR4_PRERELEASE_FILE', 'SIGMA_INST', 'TI_MAX',
+                 'DR4_FILE', 'DR4_CACHE'):
         assert name in known, name
 
 
@@ -84,3 +85,14 @@ def test_dry_run_and_list(capsys):
     assert 'source_id' in capsys.readouterr().out
     assert epl.main(['--list-settings']) == 0
     assert 'solver' in capsys.readouterr().out
+
+
+def test_unused_environment_variable_is_flagged(monkeypatch, capsys):
+    monkeypatch.setenv('EXOPLANETLAB_SIGMA_INSTT', '0.5')     # misspelt
+    monkeypatch.setenv('EXOPLANETLAB_TI_MAX', '8.2')          # a real setting
+    assert epl.main(['--source-mode', 'simulated', '--dry-run']) == 0
+    out = capsys.readouterr().out
+    assert 'sigma_instt' in out and 'NOT A SETTING' in out
+    assert 'WARNING' in out and 'EXOPLANETLAB_SIGMA_INSTT' in out
+    line = [l for l in out.splitlines() if l.strip().startswith('ti_max')][0]
+    assert 'NOT A SETTING' not in line

@@ -82,3 +82,44 @@ def test_linear_amplitudes_are_recovered_at_the_true_nonlinear_parameters():
     chi2, coeffs = detect._chi2_reduction(y, 1.0 / SIG ** 2, np.cos(E) - e,
                                           np.sqrt(1 - e ** 2) * np.sin(E), np.cos(PSI), np.sin(PSI))
     assert chi2 < 1e-12 and np.allclose(coeffs, ti, atol=1e-8)
+
+
+def test_a_hung_pool_falls_back_to_one_process(monkeypatch, capsys):
+    """Issue #3: a pool whose workers never answer must not hang the screen."""
+    import detect
+
+    class HungResult:
+        def get(self, timeout):
+            raise detect._mp.TimeoutError
+
+    class HungPool:
+        terminated = False
+
+        def map_async(self, fn, tasks):
+            return HungResult()
+
+        def terminate(self):
+            HungPool.terminated = True
+
+    monkeypatch.setattr(detect, '_POOL_BROKEN', False)
+    out = detect._pool_map(HungPool(), lambda x: 2 * x, [1, 2, 3])
+    assert out == [2, 4, 6] and HungPool.terminated and detect._POOL_BROKEN
+    assert 'did not answer' in capsys.readouterr().out
+    # later calls of the run skip the pool
+    assert detect._pool_map(HungPool(), lambda x: x + 1, [1]) == [2]
+
+
+def test_fork_check(monkeypatch):
+    """config.fork_pool_works: True here; False when the forked worker hangs."""
+    import time
+    import config
+    assert config.fork_pool_works(timeout=30) is True
+
+    def hang(conn=None):
+        if conn is not None:
+            time.sleep(60)
+
+    monkeypatch.setattr(config, '_blas_task', hang)
+    t = time.time()
+    assert config.fork_pool_works(timeout=1) is False
+    assert time.time() - t < 15

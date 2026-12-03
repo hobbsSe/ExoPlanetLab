@@ -70,6 +70,12 @@ import datetime
 import importlib
 import os
 import sys
+# Apple's Accelerate (the BLAS of numpy installed with pip on macOS) runs on
+# threads that do not survive fork(): a worker forked after the main process
+# has used it crashes, and the pool then waits for ever (GitHub issue #3).
+# The lab's pools fork, so Accelerate is kept single-threaded. This must be
+# set before numpy is imported; it has no effect on other BLAS libraries.
+os.environ.setdefault('VECLIB_MAXIMUM_THREADS', '1')
 import numpy as np
 from scipy.stats import norm as _norm_dist
 if not hasattr(np, "in1d"):
@@ -465,7 +471,19 @@ N_TRANSITS  = 70 if MISSION_YR == 5 else 140   # transits per mission
 
 # Instrument noise floor (mas). Used as sigma_inst for simulated data;
 # for real Gaia data, sigma_total is computed from the epoch file.
-SIGMA_INST  = 0.10   # mas
+# EXOPLANETLAB_SIGMA_INST overrides it (simulated mode only).
+SIGMA_INST  = float(os.environ.get('EXOPLANETLAB_SIGMA_INST', 0.10))   # mas
+if not (np.isfinite(SIGMA_INST) and SIGMA_INST > 0):
+    sys.exit(f"\nWARNING: EXOPLANETLAB_SIGMA_INST={SIGMA_INST!r}; give a positive noise in mas.\n")
+if 'EXOPLANETLAB_SIGMA_INST' in os.environ and SOURCE_MODE != 'simulated':
+    print("  NOTE: EXOPLANETLAB_SIGMA_INST only sets the noise of simulated data; "
+          "real data use the errors of the epoch file.")
+
+# Bound of the uniform prior on the Thiele-Innes constants, |A|,|B|,|F|,|G| <
+# TI_MAX (mas). EXOPLANETLAB_TI_MAX overrides it.
+TI_MAX  = float(os.environ.get('EXOPLANETLAB_TI_MAX', 500.0))
+if not (np.isfinite(TI_MAX) and TI_MAX > 0):
+    sys.exit(f"\nWARNING: EXOPLANETLAB_TI_MAX={TI_MAX!r}; give a positive bound in mas.\n")
 
 
 # Radial-velocity configuration
@@ -1383,7 +1401,7 @@ E_MIN   = EPSILON
 E_MAX   = 1.0 - EPSILON
 T0_LO   = t_obs.min() - P_MAX
 T0_HI   = t_obs.max() + P_MAX
-TI_MAX  = 500.0   # maximum Thiele-Innes constant magnitude (mas)
+# TI_MAX (the Thiele-Innes prior bound) is set with the other settings above.
 
 # The orientation prior (ORIENT_PRIOR) is set and checked before the run
 # directory is created, with the other setting checks; the note goes to run.log.
@@ -3364,7 +3382,7 @@ def _emcee_joint_prerefine(purpose):
     for _pj in range(N_PLANETS):
         for _lj, _gi in enumerate(FIT_IDX):
             _c = _pj * ndim_per + _lj
-            _p0[:, _c] = np.clip(_p0[:, _c], PARAM_LO[_gi], PARAM_HI[_gi])
+            _p0[:, _c] = solver_emcee.clip_inside(_p0[:, _c], PARAM_LO[_gi], PARAM_HI[_gi])
     if 1 in FIT_IDX:
         _ec = FIT_IDX.index(1)
         for _pj in range(N_PLANETS):
@@ -3453,7 +3471,7 @@ if SOLVER in ('rjmcmc', 'rjflow'):
         for _pj in range(N_PLANETS):
             for _lj, _gi in enumerate(FIT_IDX):
                 _col = _pj * ndim_per + _lj
-                _p0_pre[:, _col] = np.clip(_p0_pre[:, _col], PARAM_LO[_gi], PARAM_HI[_gi])
+                _p0_pre[:, _col] = solver_emcee.clip_inside(_p0_pre[:, _col], PARAM_LO[_gi], PARAM_HI[_gi])
         if 1 in FIT_IDX:
             _e_col = FIT_IDX.index(1)
             for _pj in range(N_PLANETS):
@@ -3733,7 +3751,7 @@ else:
         for planet_j in range(N_PLANETS):
             for local_j, gi in enumerate(FIT_IDX):
                 col = planet_j * ndim_per + local_j
-                p0_joint[:, col] = np.clip(p0_joint[:, col], PARAM_LO[gi], PARAM_HI[gi])
+                p0_joint[:, col] = solver_emcee.clip_inside(p0_joint[:, col], PARAM_LO[gi], PARAM_HI[gi])
         # Clip eccentricities (global index 1) for all planets
         if 1 in FIT_IDX:
             e_col = FIT_IDX.index(1)
