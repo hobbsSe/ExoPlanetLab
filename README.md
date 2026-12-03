@@ -1,5 +1,13 @@
 # ExoPlanetLab
 
+> [!CAUTION]
+> **Update in progress (December 2026).** Gaia DR4 is now public. ExoPlanetLab
+> is being updated and tested to work with the DR4 data in the Gaia Archive,
+> including downloading the epoch astrometry directly. A new version will be
+> released as soon as this is completed. The Gaia Archive is very busy after
+> the release, which slows this work down. Version 1.0.0 works with the DR4
+> pre-release epoch astrometry, as described below.
+
 Bayesian orbit fitting of Gaia epoch astrometry, alone or together with radial
 velocities.
 
@@ -13,13 +21,6 @@ astrometry and validated on the DR4 pre-release sources.
 [doi:10.5281/zenodo.24101622](https://doi.org/10.5281/zenodo.24101622).
 The paper describing the code is
 [arXiv:2611.13770](https://arxiv.org/abs/2611.13770).
-
-> **Update in progress (December 2026).** Gaia DR4 is now public. ExoPlanetLab
-> is being updated and tested to work with the DR4 data in the Gaia Archive,
-> including downloading the epoch astrometry directly. A new version will be
-> released as soon as this is completed. The Gaia Archive is very busy after
-> the release, which slows this work down. Version 1.0.0 works with the DR4
-> pre-release epoch astrometry, as described below.
 
 ## What it does
 
