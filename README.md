@@ -10,7 +10,7 @@ be sampled with five samplers. It was written for the Gaia DR4 epoch
 astrometry and validated on the DR4 pre-release sources.
 
 **Version 1.2.0**, archived at Zenodo:
-[doi:10.5281/zenodo.24101621](https://doi.org/10.5281/zenodo.24101621) (latest version).
+[doi:10.5281/zenodo.24833481](https://doi.org/10.5281/zenodo.24833481).
 Version 1.1 reads the Gaia DR4 epoch astrometry from the Gaia Archive.
 Version 1.2 fits several companions with relative astrometry and radial
 velocities together.
@@ -224,7 +224,8 @@ troubleshooting and the limitations of the code.
 
 ## Citing
 
-Cite the archived version you used: version 1.1.1 is
+Cite the archived version you used: version 1.2.0 is
+[doi:10.5281/zenodo.24833481](https://doi.org/10.5281/zenodo.24833481), version 1.1.1 is
 [doi:10.5281/zenodo.24779160](https://doi.org/10.5281/zenodo.24779160), version 1.1.0 is
 [doi:10.5281/zenodo.24777862](https://doi.org/10.5281/zenodo.24777862), version 1.0.0 is
 [doi:10.5281/zenodo.24101622](https://doi.org/10.5281/zenodo.24101622), and
