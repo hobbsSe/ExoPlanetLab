@@ -245,6 +245,39 @@ def relative_orbit_vec(t, params, scale):
     return -s * dra, -s * ddec
 
 
+def inner_reflex_vec(t, params, others):
+    """Displacement of the host (mas; delta_ra*, delta_dec, each (k, len(t)))
+    caused by the companions that orbit inside the given one, for the
+    relative astrometry of a system with more than one companion.
+
+    In the hierarchical (Jacobi) description each companion moves on a
+    Kepler orbit about the centre of mass of the host and of all companions
+    inside its orbit. An inner companion moves that centre of mass with it,
+    not the host alone, so the position of an outer companion relative to
+    the host is its Kepler orbit (relative_orbit_vec) minus the host's
+    displacement about the inner centre of mass. For a dark companion that
+    displacement is its photocentre orbit (astrometric_orbit_vec). The pull
+    of an outer companion moves the host and an inner companion together and
+    does not change the inner companion's position relative to the host
+    (to the order of the Kepler model; tidal terms are left out).
+
+    params : (k, 7) rows [P, e, T0, A, B, F, G] of the imaged companion.
+    others : list of (k, 7) arrays, the other companions. Per row, those with
+             a shorter period than the imaged companion count as inner.
+    """
+    params = np.asarray(params, dtype=float)
+    hx = np.zeros((params.shape[0], np.size(t)))
+    hy = np.zeros_like(hx)
+    for rows in others:
+        rows = np.asarray(rows, dtype=float)
+        inner = (rows[:, 0] < params[:, 0])[:, None]
+        if inner.any():
+            dx, dy = astrometric_orbit_vec(t, rows)
+            hx += np.where(inner, dx, 0.0)
+            hy += np.where(inner, dy, 0.0)
+    return hx, hy
+
+
 def relative_astrometry_lnlike(dx, dy, sx, sy, rho, jitter=0.0):
     """ln L of relative-astrometry residuals dx, dy (mas; (k, n) or (n,)) for
     points with errors sx, sy and correlation rho ((n,)): the sum over the
@@ -279,6 +312,22 @@ def implied_rv_scale(P, e, a0, inc):
     with P in days, a0 in mas and the inclination in radians."""
     au_km, day_s = 1.495978707e8, 86400.0
     return 2.0e3 * np.pi * au_km * a0 * np.sin(inc) / (P * day_s * np.sqrt(1.0 - e ** 2))
+
+
+def coupled_k_matrix(K, c):
+    """K of several companions with the coupling (EXOPLANETLAB_RV_COUPLED).
+
+    K, c: (k, N) parameters K and scales c = |K| x parallax (implied_rv_scale)
+    of N companions. The first K stands for the parallax, parallax = c_0 /
+    |K_0|, and every other one follows from it: |K_i| = c_i |K_0| / c_0, with
+    the sign of the parameter K_i (the node). Rows with K_0 = 0 give 0."""
+    K = np.array(np.atleast_2d(K), dtype=float)
+    c = np.atleast_2d(np.asarray(c, dtype=float))
+    with np.errstate(divide='ignore', invalid='ignore'):
+        plx = c[:, 0] / np.abs(K[:, 0])
+        for i in range(1, K.shape[1]):
+            K[:, i] = np.where(K[:, i] < 0.0, -1.0, 1.0) * c[:, i] / plx
+    return np.nan_to_num(K, nan=0.0, posinf=0.0, neginf=0.0)
 
 
 def coupled_k_lnterm(K, c, plx_hat, plx_sd, k_range):

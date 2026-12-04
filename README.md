@@ -9,9 +9,11 @@ the projection of the single-star fit that produced them. One likelihood can
 be sampled with five samplers. It was written for the Gaia DR4 epoch
 astrometry and validated on the DR4 pre-release sources.
 
-**Version 1.1.1**, archived at Zenodo:
-[doi:10.5281/zenodo.24779160](https://doi.org/10.5281/zenodo.24779160).
+**Version 1.2.0**, archived at Zenodo:
+[doi:10.5281/zenodo.24101621](https://doi.org/10.5281/zenodo.24101621) (latest version).
 Version 1.1 reads the Gaia DR4 epoch astrometry from the Gaia Archive.
+Version 1.2 fits several companions with relative astrometry and radial
+velocities together.
 The paper describing the code is
 [arXiv:2611.13770](https://arxiv.org/abs/2611.13770).
 
@@ -20,6 +22,17 @@ The paper describing the code is
 - Orbit fits to epoch astrometry, with or without radial velocities from
   several instruments; the single-star parameters are recovered for every
   posterior draw.
+- Relative astrometry from imaging or interferometry (positions of a
+  companion relative to its host), fitted together with the epoch
+  astrometry: the ratio of the two orbits gives the companion's mass and
+  the total mass. With several companions, the host's reflex due to the
+  inner ones is included.
+- The radial-velocity amplitude can be tied to the astrometric orbit
+  through the parallax (`rv_coupled`), so that the astrometry and the
+  radial velocities give one mass per companion.
+- Hipparcos epoch astrometry (the intermediate data of the 2007 reduction)
+  added to the Gaia data, with the Hipparcos–Gaia frame offset and spin
+  fitted, for a baseline of about 30 years.
 - Gaussian or Student-t noise per measurement, with the single-star terms
   refitted robustly.
 - A Keplerian periodogram with bootstrap false-alarm probabilities, robust to

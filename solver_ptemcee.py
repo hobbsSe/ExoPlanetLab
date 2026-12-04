@@ -682,6 +682,7 @@ def run(log_likelihood, log_prior, prior_transform, args, p0=None, ndim=None,
         except Exception as err:
             print(f"WARNING: evidence estimate failed: {err!r}", flush=True)
 
+    tau_raw = None
     try:
         # eryn's own get_autocorr_time() unconditionally raises for
         # ntemps > 1 -- compute it by hand on the cold chain only, the same
@@ -691,6 +692,10 @@ def run(log_likelihood, log_prior, prior_transform, args, p0=None, ndim=None,
     except Exception as err:
         tau     = None
         tau_err = str(err)
+        try:                                   # the estimate itself, for the report
+            tau_raw = T * emcee.autocorr.integrated_time(chain, quiet=True)
+        except Exception:
+            tau_raw = None
 
     res = SimpleNamespace(
         samples=samples,
@@ -702,6 +707,7 @@ def run(log_likelihood, log_prior, prior_transform, args, p0=None, ndim=None,
         acceptance_fraction=float(np.mean(sampler.acceptance_fraction[0])),
         tau=tau,
         tau_err=tau_err,
+        tau_raw=tau_raw,
         nsteps_prod=nsteps_prod,
         logz=logz,
         logzerr=logzerr,

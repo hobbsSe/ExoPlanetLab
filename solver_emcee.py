@@ -436,12 +436,17 @@ def run(log_likelihood, log_prior, prior_transform, args, p0=None, ndim=None,
 
     print(f"\nAcceptance fraction: {np.mean(sampler.acceptance_fraction):.3f}")
 
+    tau_raw = None
     try:
         tau     = sampler.get_autocorr_time()
         tau_err = None
     except Exception as err:
         tau     = None
         tau_err = str(err)
+        try:                                   # the estimate itself, for the report
+            tau_raw = sampler.get_autocorr_time(quiet=True)
+        except Exception:
+            tau_raw = None
 
     res = SimpleNamespace(
         samples=samples,
@@ -453,6 +458,7 @@ def run(log_likelihood, log_prior, prior_transform, args, p0=None, ndim=None,
         acceptance_fraction=float(np.mean(sampler.acceptance_fraction)),
         tau=tau,
         tau_err=tau_err,
+        tau_raw=tau_raw,
         nsteps_prod=nsteps_prod,
         logz=None,
         logzerr=None,
@@ -460,19 +466,38 @@ def run(log_likelihood, log_prior, prior_transform, args, p0=None, ndim=None,
     return results_to_physical(res, _coords) if _coords is not None else res
 
 
+def _tau_table(names, tau, nsteps_prod):
+    print(f"  {'Parameter':12s}  {'tau (steps)':>12s}  {'Need >':>10s}  Status")
+    print("  " + "-" * 50)
+    for name, t in zip(names, tau):
+        need   = 50 * t
+        status = "OK" if nsteps_prod > need else "NOT CONVERGED"
+        print(f"  {name:12s}  {t:12.1f}  {need:10.0f}  {status}")
+
+
 def print_diagnostics(result, active_names):
     """Print autocorrelation convergence summary to stdout."""
     _acc = getattr(result, 'acceptance_fraction', None)
-    if _acc is not None and float(_acc) < 0.05:
+    _tau = getattr(result, 'tau', None)
+    _tau_ok = (_tau is not None and np.all(np.isfinite(_tau))
+               and result.nsteps_prod > 50 * np.max(_tau))
+    if _acc is not None and float(_acc) < 0.05 and _tau_ok:
+        # Low acceptance alone is not a frozen chain: with parallel tempering
+        # and strongly correlated parameters a cold chain can accept 1-3 % of
+        # proposals and still run for many autocorrelation times.
+        print(f"\n  Low cold-chain acceptance ({float(_acc):.3f}), but every parameter "
+              f"passes the autocorrelation check below: the chain mixes slowly, not frozen.")
+    elif _acc is not None and float(_acc) < 0.05:
         print("\n  " + "!" * 60)
         print(f"  FROZEN CHAIN: cold-chain acceptance fraction is {float(_acc):.3f}.")
         print("  Walkers are barely moving, so tau and the posterior widths")
-        print("  below describe the starting point, not the posterior (a")
+        print("  below may describe the starting point, not the posterior (a")
         print("  frozen chain also produces nan/huge tau and implausibly")
         print("  tight credible intervals). Usual cause: a pathological")
         print("  starting point (e.g. eccentricity pinned near its upper")
         print("  bound with enormous Thiele-Innes constants) -- check the")
-        print("  warm-start best-fit printed above.")
+        print("  warm-start best-fit printed above, the traces, and which")
+        print("  parameters fail the autocorrelation check below.")
         print("  " + "!" * 60)
     print("\n--- Autocorrelation times ---")
     if result.tau is None:
@@ -491,16 +516,16 @@ def print_diagnostics(result, active_names):
         print("  the astrometry baseline) -- consider parallel tempering.")
         print("  " + "!" * 60)
         print(f"  Raw (unreliable) estimate: {result.tau_err}")
+        _raw = getattr(result, 'tau_raw', None)
+        if _raw is not None and len(_raw) == len(active_names):
+            print("  Raw estimates per parameter (the ones marked NOT CONVERGED")
+            print("  limit the run; the others may be fine):")
+            _tau_table(active_names, _raw, result.nsteps_prod)
         return
 
     tau         = result.tau
     nsteps_prod = result.nsteps_prod
-    print(f"  {'Parameter':12s}  {'tau (steps)':>12s}  {'Need >':>10s}  Status")
-    print("  " + "-" * 50)
-    for name, t in zip(active_names, tau):
-        need   = 50 * t
-        status = "OK" if nsteps_prod > need else "NOT CONVERGED"
-        print(f"  {name:12s}  {t:12.1f}  {need:10.0f}  {status}")
+    _tau_table(active_names, tau, nsteps_prod)
     # np.max propagates nan when a parameter's tau estimate failed. Such a tau
     # is unknown, not small, and may be far longer than every other one, so the
     # run is reported as NOT CONVERGED rather than judged on the finite entries.

@@ -512,9 +512,12 @@ RV_TREND = RV_ENABLED and os.environ.get('EXOPLANETLAB_RV_TREND', '0') == '1'
 # distribution (the robust single-star fit with the orbit removed), and
 # |K| = c / parallax, so K with the density that follows from it stands for
 # the parallax (orbit.coupled_k_lnterm, added to ln L where the RV term is;
-# the sign of K still selects the node). One companion, Student-t noise and
-# DR4 epoch data only; a companion that contributes light makes the
-# photocentre orbit smaller than the star's and is not modelled.
+# the sign of K still selects the node). Student-t noise and DR4 epoch data
+# only; a companion that contributes light makes the photocentre orbit
+# smaller than the star's and is not modelled. With several companions the
+# first K stands for the parallax, and every other |K_i| follows from it and
+# its own orbit, c_i / parallax; of the parameter K_i only the sign is used
+# (_rv_k_matrix), and the samples carry the implied K_i.
 RV_COUPLED = RV_ENABLED and os.environ.get('EXOPLANETLAB_RV_COUPLED', '0') == '1'
 RV_TREND_MIN = float(os.environ.get('EXOPLANETLAB_RV_TREND_MIN', '1e-3'))
 RV_TREND_MAX = float(os.environ.get('EXOPLANETLAB_RV_TREND_MAX', '1e3'))
@@ -563,6 +566,14 @@ RELAST_S_MIN, RELAST_S_MAX = 1.0, 1.0e6   # log-uniform prior on s = a_rel / a0
 #     'external' data, off for 'simulated' (whose errors are exact).
 RELAST_JITTER = RELAST_ENABLED and os.environ.get(
     'EXOPLANETLAB_RELAST_JITTER', '1' if RELAST_MODE == 'external' else '0') == '1'
+# EXOPLANETLAB_RELAST_REFLEX  1/0 (default 1): with more than one companion,
+#     the position of an imaged companion relative to its host includes the
+#     host's reflex due to the companions inside its orbit
+#     (orbit.inner_reflex_vec; hierarchical orbits, inner companions dark).
+#     For beta Pic, c moves the host by ~0.7 mas, more than the errors of
+#     the GRAVITY positions of b. 0 gives each companion its own Kepler orbit
+#     about the host only, as in version 1.1.
+RELAST_REFLEX = os.environ.get('EXOPLANETLAB_RELAST_REFLEX', '1') == '1'
 # EXOPLANETLAB_RELAST_FLUX_RATIO  "r[,sigma]": flux ratio L2 / L1 of the imaged
 #     companion to its host in the Gaia G band. Not used in the fit (s is
 #     free); it only converts s into the companion's mass: with
@@ -638,6 +649,9 @@ if ASTRO_NOISE == 'student':
 #   EXOPLANETLAB_HIP_RV            radial velocity [km/s] for the perspective
 #                                  acceleration (default: Gaia radial_velocity)
 #   EXOPLANETLAB_HIP_IAD_ZIP       default HIPdata/ResRec_JavaTool_2014.zip
+#   EXOPLANETLAB_HIP_FRAME_SIGMA   prior width of the frame offset [mas] (0.6)
+#   EXOPLANETLAB_HIP_SPIN_SIGMA    prior width of the frame spin [mas/yr] (0.25);
+#                                  0 fixes a term at zero (see hipparcos.py)
 #   EXOPLANETLAB_HIP_ACCEL=1       add a constant acceleration of the single-star
 #                                  motion (2 terms, both missions, zero at J2017.5
 #                                  with zero rate there): for a long-period
@@ -1933,11 +1947,12 @@ def _rv_model_all(all_active_params, t, inst_idx=None):
     else:
         gammas = all_active_params[gamma_start:gamma_start + N_RV_INST]
         rv     = np.asarray(gammas, dtype=float)[np.asarray(inst_idx)]
+    K_all = _rv_k_matrix(all_active_params)[0]
     for i in range(N_PLANETS):
         ti = unpack_i(all_active_params[i*ndim_per:(i+1)*ndim_per], i)
         P, e, T0, A, B, F, G = ti
         omega  = orbit.omega_from_ti(A, B, F, G)
-        K_i    = all_active_params[k_start + i]
+        K_i    = K_all[i]
         rv    += orbit.rv_model_single(t, P, e, T0, float(K_i), omega)
     return rv
 
@@ -2286,17 +2301,29 @@ def _astro_models_raw(X):
     return m
 
 
+def _relast_model_vec(X, c, t):
+    """Position of companion c relative to its host at times t, (k, len(t))
+    each, for a (k, ndim) array: its photocentre orbit times -s
+    (orbit.relative_orbit_vec) and, with RELAST_REFLEX, minus the host's
+    reflex due to the companions inside its orbit (orbit.inner_reflex_vec)."""
+    rows = _planet_rows(X, c)
+    xr, yr = orbit.relative_orbit_vec(t, rows, X[:, RELAST_POS[c]])
+    if RELAST_REFLEX and N_PLANETS > 1:
+        hx, hy = orbit.inner_reflex_vec(
+            t, rows, [_planet_rows(X, j) for j in range(N_PLANETS) if j != c])
+        xr, yr = xr - hx, yr - hy
+    return xr, yr
+
+
 def _relast_loglike_vec(X):
     """ln L of the relative (imaging) astrometry for a (k, ndim) array; (k,).
-    Each imaged companion's position relative to its host is its own
-    photocentre orbit times -s (orbit.relative_orbit_vec); the reflex of the
-    host due to other companions is neglected. With RELAST_JITTER the square
-    of the jitter is added to both variances of every point."""
+    With RELAST_JITTER the square of the jitter is added to both variances
+    of every point."""
     X = np.atleast_2d(np.asarray(X, dtype=float))
     ll = np.zeros(X.shape[0])
     for c in RELAST_COMP:
         m = rel_comp == c
-        xr, yr = orbit.relative_orbit_vec(rel_t[m], _planet_rows(X, c), X[:, RELAST_POS[c]])
+        xr, yr = _relast_model_vec(X, c, rel_t[m])
         dx, dy = rel_x[m][None, :] - xr, rel_y[m][None, :] - yr
         if RELAST_JITTER:
             ll += orbit.relative_astrometry_lnlike(dx, dy, rel_sx[m], rel_sy[m], rel_rho[m],
@@ -2336,10 +2363,10 @@ def _noise_f(X):
 _RV_COUPLED_J = None      # column of the parallax among the single-star terms
 
 
-def _rv_coupled_scale(X):
-    """c = |K| x parallax [m/s mas] of the first companion for a (k, ndim) array."""
+def _rv_coupled_scale(X, i=0):
+    """c = |K| x parallax [m/s mas] of companion i for a (k, ndim) array."""
     from generate_sources import campbell_elements
-    P, e, _, A, B, F, G = _planet_rows(np.atleast_2d(X), 0).T
+    P, e, _, A, B, F, G = _planet_rows(np.atleast_2d(X), i).T
     a0, _, _, inc = campbell_elements(A, B, F, G)
     return orbit.implied_rv_scale(P, e, a0, inc)
 
@@ -2347,9 +2374,6 @@ def _rv_coupled_scale(X):
 def _rv_coupled_setup():
     """Check that the coupling can be used, and find the parallax column."""
     global _RV_COUPLED_J
-    if N_PLANETS != 1:
-        raise ValueError("EXOPLANETLAB_RV_COUPLED=1 is implemented for one companion "
-                         f"(N = {N_PLANETS} fitted): one parallax cannot stand for several K.")
     if ASTRO_NOISE != 'student' or not DR4_EPOCH:
         raise ValueError("EXOPLANETLAB_RV_COUPLED=1 needs the DR4 epoch data and the Student-t "
                          "noise model (the parallax comes from its single-star fit).")
@@ -2374,6 +2398,32 @@ def _rv_coupled_k(X):
     X = np.atleast_2d(np.asarray(X, dtype=float))
     _, beta, _ = ROBUST._terms(_robust_models(X), _noise_nu(X), _noise_f(X))
     return _rv_coupled_scale(X) / beta[:, _RV_COUPLED_J]
+
+
+def _rv_k_matrix(X):
+    """K of every companion, (k, N_PLANETS), for a (k, ndim) array. With
+    RV_COUPLED and more than one companion, the first K stands for the parallax
+    (as for one companion) and the others follow from it: |K_i| = c_i |K_0| /
+    c_0, with the sign of the parameter K_i (which selects the node). The
+    magnitude of the parameter K_i (i > 0) is then not used: it is flat in its
+    prior, and the posterior samples carry the implied K_i instead
+    (_rv_couple_columns)."""
+    X = np.atleast_2d(np.asarray(X, dtype=float))
+    k_start = N_PLANETS * ndim_per
+    K = X[:, k_start:k_start + N_PLANETS].copy()
+    if RV_COUPLED and N_PLANETS > 1:
+        c = np.column_stack([_rv_coupled_scale(X, i) for i in range(N_PLANETS)])
+        K = orbit.coupled_k_matrix(K, c)
+    return K
+
+
+def _rv_couple_columns(A):
+    """Array (..., ndim) with the K columns replaced by _rv_k_matrix."""
+    A = np.array(A, dtype=float)
+    F = A.reshape(-1, A.shape[-1])
+    k_start = N_PLANETS * ndim_per
+    F[:, k_start:k_start + N_PLANETS] = _rv_k_matrix(F)
+    return F.reshape(A.shape)
 
 
 def log_likelihood_astro(all_active_params, data, sigma_tot):
@@ -2417,9 +2467,10 @@ def _rv_resid_rows(X):
     gamma_start = k_start + N_PLANETS
     jit_start = gamma_start + N_RV_INST
     rv = X[:, gamma_start:jit_start][:, rv_inst_idx]
+    K_all = _rv_k_matrix(X)
     for i in range(N_PLANETS):
         P, e, T0, A, B, F, G = _planet_rows(X, i).T
-        rv = rv + orbit.rv_model_vec(t_rv, P, e, T0, X[:, k_start + i],
+        rv = rv + orbit.rv_model_vec(t_rv, P, e, T0, K_all[:, i],
                                      orbit.omega_from_ti(A, B, F, G))
     jts = X[:, jit_start:jit_start + N_RV_INST][:, rv_inst_idx]
     return rv_obs[None, :] - rv, rv_sigma[None, :] ** 2 + jts ** 2
@@ -2572,9 +2623,10 @@ def log_likelihood_multi_vec(X, data, sigma_tot):
         gamma_start = k_start + N_PLANETS
         jit_start   = gamma_start + N_RV_INST
         rv = Xv[:, gamma_start:jit_start][:, rv_inst_idx]
+        K_all = _rv_k_matrix(Xv)
         for i, Q in enumerate(rows):
             P, e, T0, A, B, F, G = Q.T
-            rv = rv + orbit.rv_model_vec(t_rv, P, e, T0, Xv[:, k_start + i],
+            rv = rv + orbit.rv_model_vec(t_rv, P, e, T0, K_all[:, i],
                                          orbit.omega_from_ti(A, B, F, G))
         jts = Xv[:, jit_start:jit_start + N_RV_INST][:, rv_inst_idx]
         se2 = rv_sigma[None, :] ** 2 + jts ** 2
@@ -3154,7 +3206,16 @@ else:
 # turn against the others; the START_BEAM best by likelihood are kept. The fit
 # starts from the best of these and the peel start; EXOPLANETLAB_SEED_RANK = k
 # starts from the k-th. EXOPLANETLAB_START_SEARCH=0 keeps the peel start.
+# EXOPLANETLAB_START_ORBITS = <file>: start the joint fit from given orbits
+# instead of the peels and the ranked starts, for sources whose orbits are
+# known from other data (radial velocities, imaging) better than from the
+# epoch astrometry alone. CSV, '#' comments, one row per fitted companion
+# (N_FIT rows): P (d), e, T0 (d, the time scale of the epoch data), A, B, F,
+# G (mas, photocentre Thiele-Innes constants, orbit.ti_from_campbell). Only
+# the start changes; the priors and the fit are the same.
+START_ORBITS_FILE = os.environ.get('EXOPLANETLAB_START_ORBITS', '').strip()
 START_SEARCH = (os.environ.get('EXOPLANETLAB_START_SEARCH', '1').strip() != '0'
+                and not START_ORBITS_FILE
                 and N_PLANETS >= 2 and SOLVER == 'emcee' and SOURCE_MODE != 'simulated'
                 and len(FIT_IDX) == 7 and len(peel_best) == N_PLANETS)
 START_BRANCH, START_BEAM = 3, 4
@@ -3277,6 +3338,25 @@ if START_SEARCH:
         peel_best = [np.asarray(_r, float)[FIT_IDX] for _r in _ss_scored[_k_seed][1]]
     else:
         print("  No complete starting combination found; the peel start is kept.")
+    if os.environ.get('EXOPLANETLAB_STOP_AFTER_START', '0').strip() == '1':
+        sys.exit("\nEXOPLANETLAB_STOP_AFTER_START=1: stopping after the start search.\n")
+
+if START_ORBITS_FILE:
+    _stage('start orbits from a file (EXOPLANETLAB_START_ORBITS)')
+    _so = np.atleast_2d(np.loadtxt(START_ORBITS_FILE, delimiter=',', comments='#'))
+    if _so.shape != (N_PLANETS, 7) or SOLVER in ('rjmcmc', 'rjflow'):
+        sys.exit(f"\nWARNING: EXOPLANETLAB_START_ORBITS={START_ORBITS_FILE!r} must have "
+                 f"{N_PLANETS} row(s) of 7 values (P, e, T0, A, B, F, G), got "
+                 f"{_so.shape[0]} x {_so.shape[1]}; fixed-N solvers only.\n")
+    _so = _so[np.argsort(_so[:, 0])]
+    for _r in _so:
+        if not (P_MIN < _r[0] < P_MAX and E_MIN <= _r[1] < E_MAX
+                and np.all(np.abs(_r[3:]) < TI_MAX)):
+            sys.exit(f"\nWARNING: start orbit {_r.tolist()} lies outside the prior "
+                     f"(P_MAX = {P_MAX:.0f} d, E_MAX = {E_MAX}, TI_MAX = {TI_MAX} mas).\n")
+        print(f"  Start orbit: P = {_r[0]:.2f} d, e = {_r[1]:.3f}, T0 = {_r[2]:.2f} d, "
+              f"A, B, F, G = {', '.join(f'{_x:.4f}' for _x in _r[3:])} mas")
+    peel_best = [np.asarray(_r, float)[FIT_IDX] for _r in _so]
     if os.environ.get('EXOPLANETLAB_STOP_AFTER_START', '0').strip() == '1':
         sys.exit("\nEXOPLANETLAB_STOP_AFTER_START=1: stopping after the start search.\n")
 
@@ -3767,10 +3847,14 @@ else:
                 # half the walkers, so that the ensemble starts in both wells.
                 _flip = np.random.rand(nwalkers_joint) < 0.5
                 p0_joint[_flip, _c] *= -1.0
-                if RV_COUPLED:
+                if RV_COUPLED and _j == 0:
                     # each walker's K on the coupling of its own orbit (the
                     # density in K is ~0.05-0.5% wide: a free start is far off)
                     p0_joint[:, _c] = np.where(p0_joint[:, _c] < 0.0, -1.0, 1.0) * _rv_coupled_k(p0_joint)
+                elif RV_COUPLED:
+                    # only the sign is used (_rv_k_matrix): a draw from its
+                    # flat prior, so that the walkers start spread in it
+                    p0_joint[:, _c] = np.random.uniform(K_MIN, K_MAX, nwalkers_joint)
                 p0_joint[:, _c] = np.clip(p0_joint[:, _c], K_MIN, K_MAX)
             for _j in range(N_RV_INST):
                 p0_joint[:, _gamma_start + _j] = np.clip(
@@ -4160,6 +4244,18 @@ if NESTED_EVIDENCE and _T0_PHASE:
     for _fld in ('samples', 'best_params', 'weighted_samples'):
         if getattr(result_joint, _fld, None) is not None:
             setattr(result_joint, _fld, _phase_to_t0(getattr(result_joint, _fld)))
+
+if RV_COUPLED and N_PLANETS > 1:
+    # the samples carry the K implied by the coupling (_rv_k_matrix), not the
+    # parameters K_i (i > 0), of which only the sign is used
+    _upd = {}
+    for _fld in ('samples', 'chain', 'chain_burn', 'best_params', 'weighted_samples'):
+        _v = getattr(result_joint, _fld, None)
+        if _v is not None and np.ndim(_v) >= 1 and np.shape(_v)[-1] == ndim_total:
+            _upd[_fld] = _rv_couple_columns(_v)
+    result_joint = SimpleNamespace(**{**vars(result_joint), **_upd})
+    print("K of companions 2.. replaced by the values implied by the coupling "
+          "(EXOPLANETLAB_RV_COUPLED, more than one companion); their tau is that of the sign only.")
 
 _joint_solver.print_diagnostics(result_joint, active_names_joint)
 
@@ -4873,7 +4969,8 @@ for planet_j in range(n_for_plots):
         _sr = _rs[:, RELAST_POS[planet_j]]
         _q3 = lambda v: tuple(float(x) for x in np.percentile(v, [16, 50, 84]))
         relast_info_j = dict(n_obs=int(np.sum(rel_comp == planet_j)), s=_q3(_sr),
-                             a_rel=_q3(_sr * _a0r), true_s=RELAST_TRUE_SCALE)
+                             a_rel=_q3(_sr * _a0r), true_s=RELAST_TRUE_SCALE,
+                             hierarchical=bool(RELAST_REFLEX and N_PLANETS > 1))
         if RELAST_JITTER:
             relast_info_j.update(
                 jitter=_q3(_rs[:, RELAST_JIT_IDX]),
@@ -4949,6 +5046,7 @@ for planet_j in range(n_for_plots):
             warning=HIP_WARNING, hip_id=HIP['hip_id'], n=HIP['n'],
             isol_n=HIP['hdr']['isol_n'], notes=HIP['notes'], rv=HIP['rv'],
             persp=HIP['persp'], offset=HIP['offset'],
+            frame_sigma=hipparcos.FRAME_POS_SIGMA, spin_sigma=hipparcos.FRAME_SPIN_SIGMA,
             synthetic=INJECTION is not None)),
         single_star=single_star_q,
         t0_raw=_t0_raw_arg,

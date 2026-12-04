@@ -70,8 +70,31 @@ import numpy as np
 HIP_EPOCH_JD = 2448349.0625      # J1991.25 (TT)
 GAIA_DR4_EPOCH_JD = 2457936.875  # J2017.5 (TCB); gaia_dr4_epoch.DR4_EPOCH_REF_JD
 T_HIP_TO_GAIA_YR = (GAIA_DR4_EPOCH_JD - HIP_EPOCH_JD) / 365.25     # 26.25
-FRAME_POS_SIGMA = 0.6            # mas, per axis, at J1991.25
-FRAME_SPIN_SIGMA = 0.25          # mas/yr, per axis
+# Prior widths of the Hipparcos-Gaia frame offset and spin of this star: the
+# stated accuracy of the Hipparcos link to the ICRS by default. A smaller
+# width (for instance from the HGCA calibration) or 0 (term fixed at zero,
+# internally a width of FRAME_SIGMA_FLOOR) tests how much the companion's
+# mass depends on the frame terms.
+#   EXOPLANETLAB_HIP_FRAME_SIGMA  offset, mas per axis at J1991.25 (default 0.6)
+#   EXOPLANETLAB_HIP_SPIN_SIGMA   spin, mas/yr per axis (default 0.25)
+FRAME_SIGMA_FLOOR = 1e-3
+
+
+def _frame_sigma(name, default):
+    raw = os.environ.get(name, '').strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ValueError(f"{name}={raw!r}: not a number") from None
+    if value < 0 or not np.isfinite(value):
+        raise ValueError(f"{name}={raw!r}: must be >= 0 (0 fixes the term at zero)")
+    return value
+
+
+FRAME_POS_SIGMA = _frame_sigma('EXOPLANETLAB_HIP_FRAME_SIGMA', 0.6)    # mas, per axis, at J1991.25
+FRAME_SPIN_SIGMA = _frame_sigma('EXOPLANETLAB_HIP_SPIN_SIGMA', 0.25)   # mas/yr, per axis
 DEFAULT_ZIP = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                            'HIPdata', 'ResRec_JavaTool_2014.zip')
 ZIP_URL = ('https://www.cosmos.esa.int/documents/532822/6470227/ResRec_JavaTool_2014.zip/'
@@ -272,7 +295,9 @@ def design_rows(c, n_gaia_par, dx0, dy0, pmra_ref, pmdec_ref, pm_hip=None):
 
 
 def frame_prior_precision():
-    return np.array([1 / FRAME_POS_SIGMA ** 2] * 2 + [1 / FRAME_SPIN_SIGMA ** 2] * 2)
+    pos = max(FRAME_POS_SIGMA, FRAME_SIGMA_FLOOR)
+    spin = max(FRAME_SPIN_SIGMA, FRAME_SIGMA_FLOOR)
+    return np.array([1 / pos ** 2] * 2 + [1 / spin ** 2] * 2)
 
 
 def orbit_along_scan(c, dra, ddec):

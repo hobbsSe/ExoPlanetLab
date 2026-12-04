@@ -2,6 +2,49 @@
 
 Notable changes to ExoPlanetLab.
 
+## 1.2.0 (2026-12-04)
+
+Fits of several companions with relative astrometry and radial velocities.
+
+### Changed
+- Fits of two or more companions with relative astrometry give different
+  results from 1.1: the host's reflex due to inner companions is now in the
+  model by default (`relast_reflex`, below). `relast_reflex = 0` reproduces
+  1.1. Fits of one companion are unchanged.
+- The "FROZEN CHAIN" warning now needs both a low acceptance fraction (< 5 %)
+  and a failed autocorrelation check. A run with low acceptance that passes
+  the check gets a one-line note instead. When the autocorrelation times
+  cannot be estimated reliably, their raw values are listed per parameter,
+  so the ones that limit the run are visible.
+
+### Added
+- Relative astrometry of more than one companion: the position of an outer
+  companion relative to its host now includes the host's reflex due to the
+  companions inside its orbit (hierarchical orbits; `orbit.inner_reflex_vec`).
+  Before, each companion's relative orbit ignored the other companions. For
+  beta Pic the reflex due to c is ~0.7 mas, several times the errors of the
+  GRAVITY positions of b. Setting `relast_reflex` (default 1; 0 gives the
+  1.1 model). Exact for any number of companions in the Jacobi hierarchy
+  (tested with three). The total mass from an outer companion's relative
+  orbit includes the companions inside it; `summary.txt` says so. User
+  guide, Eq. (relast_reflex).
+- Setting `start_orbits` (a CSV file, one row P, e, T0, A, B, F, G per
+  companion): start a fixed-N fit from given orbits instead of the peels and
+  the ranked starts, for companions known from radial velocities or imaging
+  better than from the epoch astrometry alone (as for beta Pic b and c).
+- `rv_coupled` for more than one companion: the first companion's K stands
+  for the parallax as before, and every other |K| follows from its own
+  astrometric orbit and that parallax. Only the sign of those K parameters
+  is used (the node); the posterior samples carry the implied values. Before,
+  the option stopped with more than one companion. User guide,
+  Sect. (rv_coupled). Tested against the mass function of a two-companion
+  hierarchy (`orbit.coupled_k_matrix`).
+- Settings `hip_frame_sigma` and `hip_spin_sigma`: the widths of the priors
+  on the Hipparcos-Gaia frame offset (default 0.6 mas) and spin (default
+  0.25 mas/yr); 0 fixes a term at zero. Over the 26 years between the
+  missions the spin can take up part of a long-period companion's signal,
+  so its prior affects the companion's mass. User guide, Sect. (hipparcos).
+
 ## 1.1.1 (2026-12-03)
 
 Fixes of the three issues reported on GitHub, and of a new incompatibility.

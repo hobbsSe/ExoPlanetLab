@@ -133,6 +133,76 @@ def test_relative_orbit_is_the_scaled_opposite_of_the_photocentre():
     assert np.allclose(xr, -50.0 * dra) and np.allclose(yr, -50.0 * ddec)
 
 
+def test_inner_reflex_matches_a_hierarchical_three_body_layout():
+    """Host + inner companion c + outer companion b with Jacobi vectors j_c
+    (c about the host) and j_b (b about the host-c centre of mass), the
+    system's centre of mass at rest. Built from positions, b - host must be
+    the relative-astrometry model -s_b phot_b - (reflex of the inner c), and
+    c - host must not depend on b."""
+    M, mc, mb = 1.75, 0.0086, 0.011
+    m_in, m_tot = M + mc, M + mc + mb
+    ti_c = np.array(orbit.ti_from_campbell(150.0, 2.0, 1.55, 0.3))    # mas, j_c
+    ti_b = np.array(orbit.ti_from_campbell(500.0, 0.5, 1.55, 0.6))    # mas, j_b
+    kc, kb = [1220.0, 0.24, 100.0], [8800.0, 0.10, -900.0]
+    jc = orbit.astrometric_orbit_vec(T, np.array([[*kc, *ti_c]]))
+    jb = orbit.astrometric_orbit_vec(T, np.array([[*kb, *ti_b]]))
+    r_in = [-(mb / m_tot) * v for v in jb]
+    host = [r - (mc / m_in) * v for r, v in zip(r_in, jc)]
+    comp_c = [r + (M / m_in) * v for r, v in zip(r_in, jc)]
+    comp_b = [(m_in / m_tot) * v for v in jb]
+    # photocentre (= host) orbits of the dark companions, as Gaia fits them
+    rows_c = np.array([[*kc, *(-(mc / m_in) * ti_c)]])
+    rows_b = np.array([[*kb, *(-(mb / m_tot) * ti_b)]])
+    s_c, s_b = m_in / mc, m_tot / mb
+    xb, yb = orbit.relative_orbit_vec(T, rows_b, [s_b])
+    hx, hy = orbit.inner_reflex_vec(T, rows_b, [rows_c])
+    assert np.allclose(xb - hx, comp_b[0] - host[0], atol=1e-9)
+    assert np.allclose(yb - hy, comp_b[1] - host[1], atol=1e-9)
+    xc, yc = orbit.relative_orbit_vec(T, rows_c, [s_c])
+    hx, hy = orbit.inner_reflex_vec(T, rows_c, [rows_b])
+    assert np.all(hx == 0.0) and np.all(hy == 0.0)
+    assert np.allclose(xc, comp_c[0] - host[0], atol=1e-9)
+    assert np.allclose(yc, comp_c[1] - host[1], atol=1e-9)
+    # without the term the error on b is the inner reflex, here ~0.7 mas
+    assert 0.3 < np.max(np.hypot(comp_b[0] - host[0] - xb, comp_b[1] - host[1] - yb)) < 1.5
+
+
+def test_inner_reflex_matches_a_hierarchical_four_body_layout():
+    """Host + three companions, Jacobi vectors rho_k (k about the centre of
+    mass of the host and companions 1..k-1), system centre of mass at rest:
+        x_0 = -sum_j (m_j / M_j) rho_j,
+        x_k = (M_{k-1} / M_k) rho_k - sum_{j>k} (m_j / M_j) rho_j,
+    M_k = m_0 + ... + m_k. For every companion, k - host must be the model
+    -s_k phot_k - (reflex of all companions inside it), with s_k = M_k / m_k
+    and phot_j = -(m_j / M_j) rho_j; the companions are passed out of order."""
+    m = [1.75, 0.004, 0.0086, 0.011]
+    Mk = np.cumsum(m)
+    kep = [None, [300.0, 0.05, 20.0], [1220.0, 0.24, 100.0], [8800.0, 0.10, -900.0]]
+    ti = [None, np.array(orbit.ti_from_campbell(60.0, 0.4, 1.2, 0.8)),
+          np.array(orbit.ti_from_campbell(150.0, 2.0, 1.55, 0.3)),
+          np.array(orbit.ti_from_campbell(500.0, 0.5, 1.55, 0.6))]
+    rho = {k: orbit.astrometric_orbit_vec(T, np.array([[*kep[k], *ti[k]]])) for k in (1, 2, 3)}
+    rows = {k: np.array([[*kep[k], *(-(m[k] / Mk[k]) * ti[k])]]) for k in (1, 2, 3)}
+    host = [-sum((m[j] / Mk[j]) * rho[j][a] for j in (1, 2, 3)) for a in (0, 1)]
+    for k in (1, 2, 3):
+        pos = [(Mk[k - 1] / Mk[k]) * rho[k][a]
+               - sum((m[j] / Mk[j]) * rho[j][a] for j in (1, 2, 3) if j > k) for a in (0, 1)]
+        x, y = orbit.relative_orbit_vec(T, rows[k], [Mk[k] / m[k]])
+        hx, hy = orbit.inner_reflex_vec(T, rows[k], [rows[j] for j in (3, 1, 2) if j != k])
+        assert np.allclose(x - hx, pos[0] - host[0], atol=1e-9)
+        assert np.allclose(y - hy, pos[1] - host[1], atol=1e-9)
+        if k == 1:
+            assert np.all(hx == 0.0) and np.all(hy == 0.0)
+
+
+def test_inner_reflex_decides_inner_per_row():
+    rows = np.array([[1000.0, 0.1, 0.0, 1, 0, 0, 1], [9000.0, 0.1, 0.0, 1, 0, 0, 1]])
+    other = np.array([[3000.0, 0.2, 50.0, 0.4, 0.1, -0.2, 0.3]] * 2)
+    hx, hy = orbit.inner_reflex_vec(T, rows, [other])
+    dx, dy = orbit.astrometric_orbit_vec(T, other[:1])
+    assert np.all(hx[0] == 0.0) and np.allclose(hx[1], dx[0]) and np.allclose(hy[1], dy[0])
+
+
 def _projector(n=200, lam_last=0.0):
     tau = T / 365.25
     X = np.column_stack([np.sin(PSI), np.cos(PSI), RNG.uniform(-1, 1, n),
@@ -206,6 +276,39 @@ def test_projected_model_equals_fit_residual_of_the_model():
     beta = np.linalg.solve(X.T @ (w[:, None] * X), X.T @ (w * m))
     assert np.allclose(orbit.orbital_model_AL(T, par, PSI, projector=proj), m - X @ beta,
                        atol=1e-9)
+
+
+def test_coupled_k_of_two_companions_matches_their_masses():
+    """coupled_k_matrix: with K_0 standing for the parallax, the K of a second
+    companion follows from its own astrometric orbit. Hierarchical layout
+    (host 1.75 Msun, c 9 MJ inside b 12 MJ, both dark), the host's orbit about
+    each Jacobi centre of mass as Gaia fits it; true K from the mass function
+    K = (2 pi G / P)^(1/3) m sin i / (M_k^(2/3) sqrt(1 - e^2)), M_k the mass
+    inside and including companion k. The sign of the parameter K_1 is kept
+    and its magnitude is not used."""
+    G, msun, mjup, au, day = 6.67430e-11, 1.98892e30, 1.89813e27, 1.495978707e11, 86400.0
+    plx = 51.3                                          # mas
+    m = [1.75 * msun, 9.0 * mjup, 12.0 * mjup]
+    Mk = np.cumsum(m)
+    P, e, inc = [1220.0, 8800.0], [0.30, 0.10], [np.radians(88.9), np.radians(89.0)]
+    K_true, c = [], []
+    for k in (1, 2):
+        Ps = P[k - 1] * day
+        a_rel = (G * Mk[k] * Ps ** 2 / (4 * np.pi ** 2)) ** (1 / 3)   # m, Jacobi
+        a0 = (m[k] / Mk[k]) * a_rel / au * plx                      # mas, host
+        ti = orbit.ti_from_campbell(a0, 0.7 * k, 0.55, inc[k - 1])
+        a0_fit, _, _, inc_fit = campbell_elements(*ti)
+        c.append(orbit.implied_rv_scale(P[k - 1], e[k - 1], a0_fit, inc_fit))
+        K_true.append((2 * np.pi * G / Ps) ** (1 / 3) * m[k] * np.sin(inc[k - 1])
+                      / (Mk[k] ** (2 / 3) * np.sqrt(1 - e[k - 1] ** 2)))
+    assert np.allclose(np.array(c) / plx, K_true, rtol=1e-4)
+    c = np.array([c, c, c])
+    K_par = np.array([[K_true[0], 5.0], [-K_true[0], -3000.0], [0.0, 7.0]])
+    K = orbit.coupled_k_matrix(K_par, c)
+    assert np.allclose(K[0], K_true, rtol=1e-4)
+    assert np.allclose(K[1], [-K_true[0], -K_true[1]], rtol=1e-4)   # signs kept, |K_1| implied
+    assert np.all(K[2] == 0.0)                                     # K_0 = 0: no parallax
+    assert np.array_equal(K_par[0], [K_true[0], 5.0])              # input not changed
 
 
 def test_coupled_k_density_is_normalised_and_peaks_at_the_implied_k():

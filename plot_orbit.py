@@ -821,8 +821,8 @@ def write_summary(outdir, solver_name, n_transits, t_total_days, obs_years,
             if not hp['synthetic']:
                 w(f'Perspective acceleration {hp["persp"]:.2f} mas (rv {hp["rv"]:+.2f} km/s). '
                   f'Consistency of the two missions: the fitted frame terms')
-                w('(hip_frame_*, hip_spin_*, below; priors 0.6 mas, 0.25 mas/yr) and the '
-                  'Hipparcos nu, f (above).')
+                w(f'(hip_frame_*, hip_spin_*, below; priors {hp.get("frame_sigma", 0.6):g} mas, '
+                  f'{hp.get("spin_sigma", 0.25):g} mas/yr) and the Hipparcos nu, f (above).')
             w()
 
         if rel_astrometry is not None:
@@ -838,6 +838,10 @@ def write_summary(outdir, solver_name, n_transits, t_total_days, obs_years,
                 w(f'Total mass (dynamical): {f3(ra["m_tot"], 4)} Msun')
                 w(f'M2 if dark (f_flux=0) : {f3(ra["m2_dark"], 4)} Msun'
                   f' = {f3(tuple(1047.57 * x for x in ra["m2_dark"]), 4)} Mjup')
+                if ra.get('hierarchical'):
+                    w('NOTE: with other companions fitted (hierarchical orbits), the total mass '
+                      'includes those inside this one\'s orbit; M2 = M_tot / s is still this '
+                      'companion\'s mass.')
                 if 'm2' in ra:
                     fr = ra['flux_ratio']
                     w(f'Flux ratio L2 / L1 (G): {fr[0]:g}' + (f' +/- {fr[1]:g}' if fr[1] else '')
